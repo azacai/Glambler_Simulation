@@ -14,6 +14,7 @@ from jc.datasource.sporttery import SportteryClient
 from jc.storage.db import DB
 
 FIXTURE = config.TESTS_DIR / "fixtures" / "on_sale_sample.json"
+RESULTS_FIXTURE = config.TESTS_DIR / "fixtures" / "results_sample.json"
 NOW = datetime(2026, 11, 2, 12, 0, 0)
 
 
@@ -66,7 +67,9 @@ class TestInterval(unittest.TestCase):
 class TestAutopoll(unittest.TestCase):
     def setUp(self):
         self.db, self.tmp = make_db()
-        self.client = SportteryClient(fixture=FIXTURE, save_raw=False)
+        # 全量轮含自动结算，离线测试必须同时注入赛果 fixture 避免触网
+        self.client = SportteryClient(fixture=FIXTURE, save_raw=False,
+                                      results_fixture=RESULTS_FIXTURE)
 
     def tearDown(self):
         self.db.close()
@@ -106,6 +109,13 @@ class TestAutopoll(unittest.TestCase):
         self.assertEqual(r["odds_added"], 0)
         # 已知场次的赔率轨迹不被巡检模式重复采样
         self.assertEqual(self.db.snapshot_count("2042401"), 1)
+
+    def test_full_round_settles_past_matches(self):
+        # fixture 场次开赛均早于 NOW → 全量轮自动结算
+        r = autopoll_once(self.client, self.db, now=NOW)
+        self.assertEqual(r["mode"], "full")
+        self.assertEqual(r["settled_matches"], 4)
+        self.assertEqual(self.db.get_match("2042401").status, "Finished")
 
     def test_full_due_again_after_interval(self):
         autopoll_once(self.client, self.db, now=NOW)

@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import config
-from ..models import Match, Odds3Way
+from ..models import Match, MatchResult, Odds3Way
 from . import specio
 from .specio import SpecError
 
@@ -27,6 +27,9 @@ class FetchResult:
     last_update: str | None = None                             # 官方 lastUpdateTime
     spec_version: int = 0
     source: str = "sporttery_on_sale"
+
+
+WIN_FLAG_TO_OUTCOME = {"H": "W", "D": "D", "A": "L"}
 
 
 def _norm_rank(raw) -> int | None:
@@ -70,21 +73,25 @@ def _pick_single(match_raw: dict, single_spec: dict) -> bool | None:
 
 
 class SportteryClient:
-    def __init__(self, fixture: Path | str | None = None, save_raw: bool = True):
-        """fixture 提供时走离线模式（测试/调试），不触网。"""
+    def __init__(self, fixture: Path | str | None = None, save_raw: bool = True,
+                 results_fixture: Path | str | None = None):
+        """fixture/results_fixture 提供时分别走离线模式（测试/调试），不触网。"""
         self.spec = specio.load_spec("sporttery_on_sale")
         self.fixture = Path(fixture) if fixture else None
         self.save_raw = save_raw
+        self.results_fixture = Path(results_fixture) if results_fixture else None
 
     # ---- 报文获取 ----
-    def _payload(self) -> dict:
-        if self.fixture is not None:
+    def _payload_from_spec(self, spec: dict, params: dict) -> dict:
+        if (spec["name"] == "sporttery_on_sale" and self.fixture is not None):
             return json.loads(self.fixture.read_text(encoding="utf-8"))
-        req = self.spec["request"]
+        if (spec["name"] == "sporttery_results" and self.results_fixture is not None):
+            return json.loads(self.results_fixture.read_text(encoding="utf-8"))
+        req = spec["request"]
         payload = specio.http_get_json(
-            req["url"], params=req.get("params"), extra_headers=req.get("headers")
+            req["url"], params=params, extra_headers=req.get("headers")
         )
-        if self.save_raw:
+        if self.save_raw and spec["name"] == "sporttery_on_sale":
             config.DATA_DIR.mkdir(parents=True, exist_ok=True)
             (config.DATA_DIR / "last_onsale.json").write_text(
                 json.dumps(payload, ensure_ascii=False), encoding="utf-8"
@@ -93,7 +100,7 @@ class SportteryClient:
 
     # ---- 解析 ----
     def fetch_on_sale(self) -> FetchResult:
-        payload = self._payload()
+        payload = self._payload_from_spec(self.spec, dict(self.spec["request"].get("params") or {}))
         specio.check_success(payload, self.spec)
 
         result = FetchResult(
@@ -169,3 +176,46 @@ class SportteryClient:
             hhad_draw=_to_float(specio.resolve(raw, hhad.get("draw", ""))),
             hhad_lose=_to_float(specio.resolve(raw, hhad.get("lose", ""))),
         )
+
+    # ---- 赛果 ----
+    def fetch_results(self, date_from: str, date_to: str,
+                      max_pages: int = 30) -> list[MatchResult]:
+        """按日期区间拉官方赛果（自动翻页）。date 格式 YYYY-MM-DD。"""
+        spec = specio.load_spec("sporttery_results")
+        req = spec["request"]
+        params = dict(req.get("params") or {})
+        for k, v in params.items():
+            if isinstance(v, str) and "{" in v:
+                params[k] = v.format(date_from=date_from, date_to=date_to)
+        paging = spec["paging"]
+        fmap = spec["field_map"]
+
+        out: list[MatchResult] = []
+        page, total_pages = 1, 1
+        while page <= min(total_pages, max_pages):
+            params[paging["page_no_param"]] = page
+            payload = self._payload_from_spec(spec, params)
+            specio.check_success(payload, spec)
+            total_pages = int(specio.resolve(payload, paging["page_count_path"]) or 1)
+            for raw in specio.resolve_list(payload, paging["items_path"]):
+                if not isinstance(raw, dict):
+                    continue
+                vals = {k: specio.resolve(raw, src) for k, src in fmap.items()}
+                if any(vals.get(k) in (None, "") for k in spec["required_fields"]):
+                    continue
+                outcome = WIN_FLAG_TO_OUTCOME.get(str(vals["win_flag"]))
+                if outcome is None:
+                    continue
+                out.append(MatchResult(
+                    match_id=str(vals["match_id"]),
+                    match_num=str(vals.get("match_num") or ""),
+                    league=str(vals.get("league") or ""),
+                    score=str(vals["score"]),
+                    outcome=outcome,
+                    half_score=str(vals.get("half_score") or "") or None,
+                    closing_win=_to_float(vals.get("closing_win")),
+                    closing_draw=_to_float(vals.get("closing_draw")),
+                    closing_lose=_to_float(vals.get("closing_lose")),
+                ))
+            page += 1
+        return out

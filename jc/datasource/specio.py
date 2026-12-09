@@ -85,8 +85,25 @@ def http_get_json(
     params: dict | None = None,
     extra_headers: dict | None = None,
     timeout: int | None = None,
+    min_interval: float | None = None,
 ) -> dict:
-    """GET 并解析 JSON。带浏览器头与进程内最小间隔保护。"""
+    """GET 并解析 JSON。带浏览器头与进程内最小间隔保护（可按源放宽）。"""
+    raw = http_get_text(url, params=params, extra_headers=extra_headers,
+                        timeout=timeout, min_interval=min_interval)
+    try:
+        return json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise SpecError(f"响应不是有效 JSON: {url}: {e}") from e
+
+
+def http_get_text(
+    url: str,
+    params: dict | None = None,
+    extra_headers: dict | None = None,
+    timeout: int | None = None,
+    min_interval: float | None = None,
+) -> str:
+    """GET 返回文本（SSR 页面抓取用）。共享同一套最小间隔保护。"""
     global _last_request_ts
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
@@ -94,7 +111,8 @@ def http_get_json(
     if extra_headers:
         headers.update(extra_headers)
 
-    wait = config.REQUEST_MIN_INTERVAL_SEC - (time.monotonic() - _last_request_ts)
+    wait = (min_interval if min_interval is not None
+            else config.REQUEST_MIN_INTERVAL_SEC) - (time.monotonic() - _last_request_ts)
     if wait > 0:
         time.sleep(wait)
     _last_request_ts = time.monotonic()
@@ -107,7 +125,9 @@ def http_get_json(
         raise SpecError(f"HTTP {e.code}: {url}") from e
     except urllib.error.URLError as e:
         raise SpecError(f"网络错误: {url}: {e.reason}") from e
-    try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise SpecError(f"响应不是有效 JSON: {url}: {e}") from e
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")

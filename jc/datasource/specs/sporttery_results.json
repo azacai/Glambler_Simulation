@@ -1,0 +1,45 @@
+{
+  "spec_version": 1,
+  "name": "sporttery_results",
+  "description": "竞彩官网 足球赛果（按日期回查；含半/全场比分与收盘赔率）",
+  "verified_at": "2026-11-09",
+  "request": {
+    "url": "https://webapi.sporttery.cn/gateway/uniform/football/getUniformMatchResultV1.qry",
+    "method": "GET",
+    "params": {
+      "matchBeginDate": "{date_from}",
+      "matchEndDate": "{date_to}",
+      "leagueId": "",
+      "pageSize": 30,
+      "pageNo": 1,
+      "isFix": 0,
+      "matchPage": 1,
+      "pcOrWap": 1
+    },
+    "headers": {"Referer": "https://www.sporttery.cn/jc/zqsgkj/"}
+  },
+  "success_checks": [
+    {"path": "errorCode", "equals": "0"}
+  ],
+  "paging": {
+    "items_path": "value.matchResult.*",
+    "page_no_param": "pageNo",
+    "page_count_path": "value.pages"
+  },
+  "field_map": {
+    "match_id": "matchId",
+    "match_num": "matchNumStr",
+    "league": "leagueNameAbbr",
+    "league_id": "leagueId",
+    "home": "homeTeam",
+    "away": "awayTeam",
+    "match_date": "matchDate",
+    "score": "sectionsNo999",
+    "half_score": "sectionsNo1",
+    "win_flag": "winFlag",
+    "closing_win": "h",
+    "closing_draw": "d",
+    "closing_lose": "a"
+  },
+  "required_fields": ["match_id", "match_date", "score", "win_flag"]
+}

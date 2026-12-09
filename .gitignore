@@ -2,4 +2,6 @@ __pycache__/
 *.pyc
 data/
 reports/
+exports/
+jc/datasource/specs/candidates/
 !.gitkeep

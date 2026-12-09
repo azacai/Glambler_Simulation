@@ -1,0 +1,17 @@
+{
+  "spec_version": 1,
+  "name": "dongqiudi_odds",
+  "description": "懂球帝 比赛欧赔（各公司初盘/即时+凯利；含竞彩官方与平均值/最高/最低）",
+  "verified_at": "2026-11-09",
+  "request": {
+    "url": "https://sport-data.dongqiudi.com/soccer/biz/dqd/v1/match/odds/index/{dqd_id}",
+    "method": "GET",
+    "params": {"app": "dqd", "lang": "zh-cn", "cmp_type": "soccer", "platform": "android"},
+    "headers": {"Referer": "https://m.dongdianqiu.com/"}
+  },
+  "success_checks": [],
+  "bookmakers_path": "euro.*",
+  "summary_rows": ["avg", "max", "min"],
+  "stages": ["begin", "now"],
+  "min_interval": "DQD"
+}

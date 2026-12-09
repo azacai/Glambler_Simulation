@@ -1,0 +1,71 @@
+{
+  "matchId": "54473924",
+  "euro": [
+    {
+      "name": "竞彩官方",
+      "area": "竞",
+      "abbr": "竞",
+      "cid": "1129",
+      "is_turn": 0,
+      "now": {
+        "homeWin": "2.60", "awayWin": "2.15", "draw": "3.45",
+        "ts": "10-30 23:54",
+        "kelly_homeWin": "1.01", "kelly_awayWin": "0.86", "kelly_draw": "0.97"
+      },
+      "begin": {
+        "homeWin": "2.54", "awayWin": "2.21", "draw": "3.42",
+        "ts": "10-30 23:54",
+        "kelly_homeWin": "0.96", "kelly_awayWin": "0.95", "kelly_draw": "0.94"
+      }
+    },
+    {
+      "name": "威廉希*",
+      "cid": "115",
+      "now": {
+        "homeWin": "2.50", "awayWin": "2.50", "draw": "3.40",
+        "ts": "10-30 22:10",
+        "kelly_homeWin": "0.97", "kelly_awayWin": "1.00", "kelly_draw": "0.95"
+      },
+      "begin": {
+        "homeWin": "2.63", "awayWin": "2.40", "draw": "3.50",
+        "ts": "10-19 10:14",
+        "kelly_homeWin": "0.99", "kelly_awayWin": "0.99", "kelly_draw": "0.97"
+      }
+    },
+    {
+      "name": "北单SP",
+      "cid": "9998",
+      "now": {
+        "homeWin": "3.28", "awayWin": "2.41", "draw": "3.55",
+        "ts": "10-30 20:00",
+        "kelly_homeWin": "-", "kelly_awayWin": "-", "kelly_draw": "-"
+      },
+      "begin": {
+        "homeWin": "0.00", "awayWin": "1.33", "draw": "4.00",
+        "ts": "10-19 10:14",
+        "kelly_homeWin": "-", "kelly_awayWin": "-", "kelly_draw": "-"
+      }
+    }
+  ],
+  "asia": [],
+  "size": [],
+  "has_odds": true,
+  "avg": {
+    "now": {"homeWin": "2.57", "awayWin": "2.50", "draw": "3.57", "ts": "10-31 02:00",
+            "kelly_homeWin": "-", "kelly_awayWin": "-", "kelly_draw": "-"},
+    "begin": {"homeWin": "2.64", "awayWin": "2.32", "draw": "3.65", "ts": "10-30 23:54",
+              "kelly_homeWin": "-", "kelly_awayWin": "-", "kelly_draw": "-"},
+    "name": "平均值"
+  },
+  "max": {
+    "now": {"homeWin": "2.65", "awayWin": "2.61", "draw": "3.86", "ts": "10-31 01:59",
+            "kelly_homeWin": "1.03", "kelly_awayWin": "1.04", "kelly_draw": "1.08"},
+    "begin": {"homeWin": "3.00", "awayWin": "2.40", "draw": "3.89", "ts": "10-19 10:14",
+              "kelly_homeWin": "1.14", "kelly_awayWin": "1.03", "kelly_draw": "1.03"},
+    "name": "最高"
+  },
+  "min": null,
+  "corner": null,
+  "bf": null,
+  "is_spe": false
+}

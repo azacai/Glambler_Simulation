@@ -41,7 +41,11 @@ CREATE TABLE IF NOT EXISTS match_results(
     match_id TEXT PRIMARY KEY,
     score TEXT NOT NULL,
     outcome TEXT NOT NULL,
-    settled_at TEXT NOT NULL
+    settled_at TEXT NOT NULL,
+    half_score TEXT NULL,
+    closing_win REAL NULL,
+    closing_draw REAL NULL,
+    closing_lose REAL NULL
 );
 
 CREATE TABLE IF NOT EXISTS signals(
@@ -78,6 +82,26 @@ CREATE TABLE IF NOT EXISTS collector_state(
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ref_matches(
+    jc_match_id TEXT PRIMARY KEY,      -- 我们的 match_id（体彩 matchId）
+    dqd_id TEXT NOT NULL UNIQUE,       -- 懂球帝比赛ID
+    tag TEXT, league TEXT, home TEXT, away TEXT,
+    mapped_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ref_odds(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dqd_id TEXT NOT NULL,
+    bookmaker TEXT NOT NULL,           -- 公司名或 平均值/最高/最低
+    cid TEXT NULL,
+    stage TEXT NOT NULL,               -- begin / now（now 随 ts 推进留轨迹）
+    odds_win REAL NOT NULL, odds_draw REAL NOT NULL, odds_lose REAL NOT NULL,
+    ts TEXT NULL,
+    kelly_win REAL NULL, kelly_draw REAL NULL, kelly_lose REAL NULL,
+    fetched_at TEXT NOT NULL,
+    UNIQUE(dqd_id, bookmaker, stage, ts)
+);
 """
 
 
@@ -96,15 +120,21 @@ class DB:
         self.conn.commit()
 
     def _migrate(self) -> None:
-        """轻量迁移：老库 signals 表缺 basis_ts 列/唯一索引时补齐（v0.2.2）。"""
-        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(signals)")}
-        if "basis_ts" not in cols:
+        """轻量迁移：老库补列/补索引（按版本逐项幂等）。"""
+        sig_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(signals)")}
+        if "basis_ts" not in sig_cols:
             self.conn.execute("ALTER TABLE signals ADD COLUMN basis_ts TEXT")
             self.conn.execute(
                 "UPDATE signals SET basis_ts=created_at WHERE basis_ts IS NULL")
         self.conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_signals "
             "ON signals(match_id, kind, side, basis_ts)")
+        # v0.3: match_results 增加半场比分与收盘赔率
+        mr_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(match_results)")}
+        for col, ddl in (("half_score", "TEXT"), ("closing_win", "REAL"),
+                         ("closing_draw", "REAL"), ("closing_lose", "REAL")):
+            if col not in mr_cols:
+                self.conn.execute(f"ALTER TABLE match_results ADD COLUMN {col} {ddl}")
 
     def close(self) -> None:
         self.conn.close()
@@ -244,19 +274,97 @@ class DB:
             (match_id,)).fetchone()
         return int(r["c"])
 
-    # ---------- 赛果（v0.2 启用）----------
+    # ---------- 赛果 ----------
     def save_match_result(self, r: MatchResult) -> None:
         self.conn.execute(
             """
-            INSERT INTO match_results(match_id, score, outcome, settled_at)
-            VALUES(?,?,?,?)
+            INSERT INTO match_results(match_id, score, outcome, settled_at,
+                                      half_score, closing_win, closing_draw, closing_lose)
+            VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(match_id) DO UPDATE SET
                 score=excluded.score, outcome=excluded.outcome,
-                settled_at=excluded.settled_at
+                settled_at=excluded.settled_at, half_score=excluded.half_score,
+                closing_win=excluded.closing_win,
+                closing_draw=excluded.closing_draw,
+                closing_lose=excluded.closing_lose
             """,
-            (r.match_id, r.score, r.outcome, _now_iso()),
+            (r.match_id, r.score, r.outcome, _now_iso(),
+             r.half_score, r.closing_win, r.closing_draw, r.closing_lose),
         )
         self.conn.commit()
+
+    def get_result(self, match_id: str) -> MatchResult | None:
+        r = self.conn.execute(
+            "SELECT * FROM match_results WHERE match_id=?", (match_id,)).fetchone()
+        if r is None:
+            return None
+        return MatchResult(
+            match_id=r["match_id"], score=r["score"], outcome=r["outcome"],
+            half_score=r["half_score"],
+            closing_win=r["closing_win"], closing_draw=r["closing_draw"],
+            closing_lose=r["closing_lose"],
+        )
+
+    def matches_without_result(self, before: datetime) -> list[Match]:
+        """已开赛（早于 before）且尚无赛果的场次——结算候选。"""
+        rows = self.conn.execute(
+            """
+            SELECT m.* FROM matches m
+            LEFT JOIN match_results r ON r.match_id = m.match_id
+            WHERE r.match_id IS NULL AND m.match_time < ?
+            ORDER BY m.match_time
+            """,
+            (before.isoformat(timespec="seconds"),),
+        ).fetchall()
+        return [self._row_to_match(r) for r in rows]
+
+    def set_match_status(self, match_id: str, status: str) -> bool:
+        cur = self.conn.execute(
+            "UPDATE matches SET status=?, updated_at=? WHERE match_id=?",
+            (status, _now_iso(), match_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    # ---------- 懂球帝参考源（P2）----------
+    def upsert_ref_match(self, jc_match_id: str, dqd_id: str, tag: str,
+                         league: str, home: str, away: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO ref_matches(jc_match_id, dqd_id, tag, league, home, away, mapped_at)
+            VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(jc_match_id) DO UPDATE SET
+                dqd_id=excluded.dqd_id, tag=excluded.tag, league=excluded.league,
+                home=excluded.home, away=excluded.away, mapped_at=excluded.mapped_at
+            """,
+            (jc_match_id, dqd_id, tag, league, home, away, _now_iso()),
+        )
+        self.conn.commit()
+
+    def get_ref_dqd_id(self, jc_match_id: str) -> str | None:
+        r = self.conn.execute(
+            "SELECT dqd_id FROM ref_matches WHERE jc_match_id=?",
+            (jc_match_id,)).fetchone()
+        return r["dqd_id"] if r else None
+
+    def add_ref_odds(self, row) -> int:
+        """幂等追加（UNIQUE(dqd_id,bookmaker,stage,ts)）；返回实际新增 0/1。"""
+        cur = self.conn.execute(
+            """
+            INSERT OR IGNORE INTO ref_odds(dqd_id, bookmaker, cid, stage,
+                odds_win, odds_draw, odds_lose, ts,
+                kelly_win, kelly_draw, kelly_lose, fetched_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (row.dqd_id, row.bookmaker, row.cid, row.stage,
+             row.win, row.draw, row.lose, row.ts,
+             row.kelly_win, row.kelly_draw, row.kelly_lose, _now_iso()),
+        )
+        self.conn.commit()
+        return cur.rowcount
+
+    def ref_odds_count(self) -> int:
+        return int(self.conn.execute(
+            "SELECT COUNT(*) AS c FROM ref_odds").fetchone()["c"])
 
     # ---------- 信号 ----------
     def add_signal(self, match_id: str, kind: str, side: str,

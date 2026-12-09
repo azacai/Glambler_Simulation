@@ -11,7 +11,8 @@ import csv
 from pathlib import Path
 
 TABLES = ("matches", "odds_snapshots", "match_results", "signals",
-          "recommendations", "bet_outcomes", "collector_state")
+          "recommendations", "bet_outcomes", "collector_state",
+          "ref_matches", "ref_odds")
 
 VIEW_ODDS_FULL = """
 SELECT o.match_id, m.match_num, m.league, m.home, m.away, m.match_time,

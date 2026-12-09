@@ -21,6 +21,19 @@ from .sporttery import SportteryClient
 KEY_LAST_FULL = "last_full_snapshot"
 
 
+def _last_raw_payload() -> dict | None:
+    """留档的最近一次在售报文（healer 上下文用）。"""
+    import json
+
+    from .. import config as _config
+
+    path = _config.DATA_DIR / "last_onsale.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 def full_interval_min(db, now: datetime | None = None) -> int:
     """当前应采用的全量节奏：有场次进入开赛前 8h 窗口则加密。"""
     now = now or datetime.now()
@@ -48,9 +61,23 @@ def autopoll_once(client: SportteryClient, db, now: datetime | None = None) -> d
 
     - 全量模式：所有场次 upsert + 所有最新赔率入库（官方时间戳幂等去重）；
     - 发现模式：只入库新出现的场次与其初赔，不动已知场次轨迹。
+    - 接口失效：尝试 LLM 自愈生成候选 spec（P3，需密钥文件；仅生成候选
+      不自动应用），本轮以 error 模式返回，不抛异常（计划任务持续运行）。
     """
     now = now or datetime.now()
-    fetched = client.fetch_on_sale()
+    from .specio import SpecError
+    try:
+        fetched = client.fetch_on_sale()
+    except SpecError as e:
+        from .healer import heal
+        raw_payload = _last_raw_payload()
+        candidate = heal("sporttery_on_sale", str(e), raw_payload)
+        return {"mode": "error", "error": str(e)[:300], "heal_candidate": candidate,
+                "interval_min": full_interval_min(db, now),
+                "new_matches": [], "odds_added": 0, "signals_added": 0,
+                "settled_matches": 0,
+                "next_full_in_min": 0.0,
+                "ran_at": now.isoformat(timespec="seconds")}
     known = db.match_ids()
     new_matches = [m for m in fetched.matches if m.match_id not in known]
 
@@ -66,6 +93,12 @@ def autopoll_once(client: SportteryClient, db, now: datetime | None = None) -> d
         mode = "full"
         from ..analysis.persist import persist_signals
         signals_added = persist_signals(db)
+        # 赛果结算（P1）：有到期未结算场次时自动补；失败不影响采集主流程
+        try:
+            from ..tracker.settle import settle_pending
+            settled_matches = settle_pending(db, client, now=now).get("settled", 0)
+        except Exception as e:
+            settled_matches = f"error:{e}"
     else:
         new_ids = {m.match_id for m in new_matches}
         for m in new_matches:
@@ -74,6 +107,7 @@ def autopoll_once(client: SportteryClient, db, now: datetime | None = None) -> d
                          if o.match_id in new_ids)
         mode = "discovery"
         signals_added = 0   # 巡检不动已知场次轨迹，信号不可能变化
+        settled_matches = 0
 
     return {
         "mode": mode,
@@ -81,6 +115,7 @@ def autopoll_once(client: SportteryClient, db, now: datetime | None = None) -> d
         "new_matches": new_matches,
         "odds_added": odds_added,
         "signals_added": signals_added,
+        "settled_matches": settled_matches,
         "next_full_in_min": round(minutes_until_full_due(db, now), 1),
         "ran_at": now.isoformat(timespec="seconds"),
     }

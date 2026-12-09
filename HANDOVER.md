@@ -2,26 +2,31 @@
 
 | 项 | 值 |
 |---|---|
-| 软件版本 | v0.2.3（68 项 unittest 全绿） |
-| 文档时点 | 2026-11-09 |
-| 权威文档 | `docs/00-框架设计方案.md`（设计决策 D1~D14 + 数据源实测记录） |
+| 交接包 | `竞彩足球策略工具_交接包_v0.3.2_20261209.zip` |
+| 软件版本 | v0.3.2（90 项 unittest 全绿） |
+| 打包日期 | 2026-12-09 |
+| 打包来源 | 采集机（Windows 10，v0.3.2 基线） |
+| 数据快照 | 包内 `data/jingcai.db` 为 2026-12-09 20:06 的一致性在线备份 |
+| 包内结构 | 两个顶层目录：`竞彩足球策略工具/`（项目）+ `竞彩足球策略工具_v0.4调研/`（v0.4 参考实现沙箱，已排除 77MB 原始抓取数据 raw/） |
+| 本次去向 | **开发机**：Coding Agent 按 `docs/03` 施工 + 由开发机完成 GitHub 同步（指引见 §13） |
+| 权威文档 | `docs/00-框架设计方案.md`（D1~D14+实测记录）、`docs/01-功能规格清单.md`（主线对照）、`docs/02`（xG 选型）、`docs/03`（v0.4 施工图） |
 
 ---
 
-## 0. 新环境 5 分钟部署
+## 0. 开发机 5 分钟部署
 
 ```bat
 1. 安装 Python 3.11 或更高（安装时勾选 "Add python.exe to PATH"）
-2. 克隆或解压本仓库到任意目录（路径可含中文）
-3. 打开 CMD：
-   cd /d "你的目录\竞彩足球策略工具"          ← 换成实际目录
-   python -m jc selftest                      ← 应显示 Ran 68 tests ... OK（离线）
-   python -m jc autopoll                      ← 联网采集一次官方在售场次+赔率
-   python -m jc list / analyze                ← 场次一览 / 隐含概率 + 轨迹信号
+2. 解压交接包到任意目录（路径可含中文）
+3. 打开 CMD 验证工程完整：
+   cd /d "<解压目录>\竞彩足球策略工具"
+   python -m jc selftest        ← 应显示 Ran 90 tests ... OK（全量离线，不打网络）
+   python -m jc list --date all ← 场次一览（基于包内数据快照，无需联网）
+4. Coding Agent 开工前阅读顺序：AGENTS.md（当前状态）→ docs/03（施工图，含
+   已通过 76 项测试的参考实现全文）→ docs/02（数据源结论与三个"必须知道"）
 ```
 
 零第三方依赖（纯 Python 标准库：sqlite3/urllib/csv/unittest），无需 pip install 任何东西。
-运行数据（`data/`）不入 Git：克隆后为空库，首次 `autopoll` 后即有当日数据；多机数据同步见 §2。
 
 ---
 
@@ -29,28 +34,31 @@
 
 中国体育彩票**竞彩足球**投注策略分析工具。
 
-- **边界**：投注标的仅限体彩官方在售场次；玩法仅**胜平负**（不让球）；分析范围仅**五大联赛**（英超/西甲/意甲/德甲/法甲）。境外平台赔率（懂球帝聚合，v0.3 接入）仅作分析参考，不构成投注标的。
+- **边界**：投注标的仅限体彩官方在售场次；玩法仅**胜平负**（不让球）；分析范围仅**五大联赛**（英超/西甲/意甲/德甲/法甲）。境外平台赔率（懂球帝聚合，已接入）仅作分析参考，不构成投注标的。
 - **预算约束**：单次投注 ≤15 元（≤7 注，1 注=2 元）；串关上限 4 串。
-- **目标输出**（v0.4）：每日 17:00 生成三套方案（稳健/平衡/进取）的 Markdown 日报——投哪几场、押什么、单场还是 N 串、各几注、为什么。
+- **目标输出**（v0.5，策略层）：每日 17:00 生成三套方案（稳健/平衡/进取）的 Markdown 日报——投哪几场、押什么、单场还是 N 串、各几注、为什么。
+- **当前主线**（v0.4，用户指定）：**xG 回归模型**——以两队预期进球为锚点，泊松分布→比分矩阵→胜平负概率，与市场去水概率互为参照。调研已完成（docs/02），施工图已确认（docs/03，D15/D16/D18 + BF-1 已确认，仅 D17 待用户拍板）。
 - **无前端页面**（决策 D8）：CLI + Markdown 文件交付；可视化 ≥v2.0 再议。
-- **期望管理**：竞彩赔率隐含返还率约 88%，即按去水概率投注长期期望约 **-12%~-13%/注**。工具价值 = 纪律化（强制预算/复盘）+ 信息整合 + 负 EV 过滤，**不承诺盈利**。
+- **期望管理**：竞彩赔率隐含返还率约 88%，即按去水概率投注长期期望约 **-12%~-13%/注**。实测 xG 模型与市场概率精度几乎一致——模型是**参考锚点，不是投注信号**。工具价值 = 纪律化 + 信息整合 + 负 EV 过滤，**不承诺盈利**。
 
 ---
 
-## 2. 数据同步与多机使用
+## 2. 机器协作模式（重要）
 
-**原则：同一时间只在一台机器运行采集**——两台机器同时采集会产生两份分叉的数据库，当前没有合并工具。其余机器只做分析（`list` / `analyze` / `export`），用备份文件同步数据。
+**采集机（打包来源）**：**唯一采集器**。计划任务 `JC-Autopoll` 每 30 分钟执行 `run_autopoll.bat`（采集+新场次巡检+自动赛果结算）。日志：`data\autopoll.log`。
 
-**同步操作（采集机 → 其他机器）**：
+**开发机（本次交接目标）**：Coding Agent 按 `docs/03` 改代码 + **GitHub 同步**（§13）。**不要**在开发机注册采集任务——两台机器同时采集会产生分叉数据库，当前无合并工具；开发机上 `jc selftest` 全部离线（fixtures），不受影响。
+
+**数据同步（单向：采集机 → 开发机）**：
 ```bat
 采集机：双击 run_backup.bat（或 python -m jc backup）
-        → 生成 data\backups\jingcai_日期时间.db（在线备份，不停采集）
-拷贝该文件到目标机器，覆盖其 data/jingcai.db
-目标机：python -m jc list / analyze / export 即基于最新数据
+        → data\backups\jingcai_日期时间.db（在线备份，不停采集）
+拷贝到开发机，覆盖其 data\jingcai.db
+开发机：python -m jc list / analyze / export 即基于最新数据
 ```
-建议频率：每周一次或需要分析前。备份用的是 SQLite backup API，任何时刻执行都是一致性副本，不锁库、不影响采集。
+频率：按需（建议每周或联调前）。SQLite backup API 保证任意时刻为一致性副本。
 
-> ⚠️ v0.4 起分析机会产生自己的推荐/结算数据，届时"整库覆盖"会冲掉这些记录，需换成增量同步方案（已列入 v0.4 待办）。现阶段（v0.2.x）分析机不产生自有数据，整库覆盖无风险。
+> ⚠️ v0.5 起开发机可能产生自有数据（如生成的日报），届时"整库覆盖"需换增量方案（P11 已规划）。现阶段开发机不产生自有数据，整库覆盖无风险。
 
 ---
 
@@ -61,8 +69,9 @@
 | Python | 3.11+（3.10 也可，需支持 `TemporaryDirectory(ignore_cleanup_errors=True)`） |
 | 第三方依赖 | **无** |
 | 操作系统 | Windows（当前）/ macOS / Linux 均可 |
-| 网络 | 仅采集命令（autopoll/snapshot）需访问 webapi.sporttery.cn；分析/导出/测试全离线 |
+| 网络 | 仅采集/同步命令（autopoll/snapshot/refsync/settle/heal）触网；list/analyze/export/selftest 全离线 |
 | 数据库 | SQLite 单文件 `data/jingcai.db`，Python 内置，无需安装任何软件 |
+| 已知坑 | 本采集机实测：Python 标准库访问个别 Let's Encrypt 证书站点失败（Windows 旧版本证书链问题）；当前三个数据源（sporttery webapi、dongqiudi CDN、DeepSeek API）均不受影响，若开发机遇类似报错先想到这里 |
 
 ---
 
@@ -70,17 +79,20 @@
 
 | 命令 | 作用 | 引入版本 |
 |------|------|---------|
-| `autopoll` | **采集主入口**：单个智能周期=新场次巡检(30min节奏)+到期的全量快照(4h基础/开赛前8h内2h)。计划任务每30分钟调它 | v0.2.0 |
+| `autopoll` | **采集主入口**：单个智能周期=新场次巡检(30min节奏)+到期的全量快照(4h基础/开赛前8h内2h)+到期赛果自动结算；接口失效自动尝试 LLM 自愈（不中断） | v0.2.0，v0.3.0/v0.3.1 增强 |
 | `watch` | 常驻采集（同 autopoll 逻辑的前台循环，Ctrl+C 退出） | v0.2.0 |
 | `snapshot` | 手动全量快照（忽略节奏立即全量，含信号落库） | v0.1 |
 | `list` | 场次列表（默认今日起3天五大联赛；`--date all`/`--all-leagues`/`--all-status`） | v0.1 |
 | `analyze` | 每场：去水概率/返奖率/轨迹信号（open_move/steady_drop/late_shift） | v0.1 |
-| `export` | SQLite→CSV（`--table odds_full` 赔率宽表最常用；utf-8-sig，Excel 直开） | v0.2.1 |
+| `selftest` | **全量 90 项测试**（版本收尾必跑，离线）；`--only db,collector` 开发中定向 | v0.1，v0.3.2 分级 |
+| `selftest-fast` | 秒级快测：纯函数用例（implied+signals），开发中高频使用 | v0.3.2 |
+| `export` | SQLite→CSV（`--table odds_full` 宽表/`match_results`/`ref_odds` 等 9 表；utf-8-sig，Excel 直开） | v0.2.1 |
 | `backup` | 数据库在线安全备份（`--out 路径` 可指定文件名） | v0.2.3 |
-| `selftest` | 运行全部 68 项测试（离线，不打网络） | v0.1 |
-| `settle` | 赛果结算 | v0.3（占位） |
-| `recommend` | 17:00 三方案策略日报 | v0.4（占位） |
-| `stats` | 命中率/ROI 统计 | v0.5（占位） |
+| `settle` | 赛果结算（默认自动回补全部到期未结算；`--date`/`--from --to` 指定区间；autopoll 亦自动结算） | v0.3.0 |
+| `refsync` | 懂球帝参考源同步（竞彩编号映射+欧赔/凯利入库，仅分析参考） | v0.3.0 |
+| `heal` | LLM spec 自愈（`--status` 状态+日志 / 默认自检实跑 / `--apply <候选>` 人工应用） | v0.3.1 |
+| `recommend` | 17:00 三方案策略日报（**占位**；注意：帮助文案写 v0.4，路线已调整为 v0.5，属滞后文案） | v0.5 |
+| `stats` | 命中率/ROI 统计（占位，目标 v0.6） | v0.6 |
 
 双击入口（资源管理器）：`run_autopoll.bat`（单次采集）、`run_export.bat`（导出+打开目录）、`run_backup.bat`（备份+打开目录）。
 
@@ -91,77 +103,90 @@
 ```
 竞彩足球策略工具/
 ├── HANDOVER.md              ← 本文档
-├── AGENTS.md                ← 跨会话/跨设备交接入口（每次阶段性变更更新"当前状态"）
+├── AGENTS.md                ← 跨会话/跨设备交接入口（滚动更新"当前状态"）
 ├── README.md                ← 快速上手 + 计划任务注册命令
-├── run_autopoll.bat         ← 计划任务调用的采集脚本（%~dp0 自定位，全 ASCII）
-├── run_export.bat           ← 双击导出 CSV
-├── run_backup.bat           ← 双击备份数据库
-├── .gitignore
+├── run_autopoll.bat / run_export.bat / run_backup.bat   ← 双击入口（%~dp0 自定位，全 ASCII）
+├── .gitignore               ← data/、exports/、__pycache__/、specs/candidates/ 均已忽略
 ├── docs/
-│   └── 00-框架设计方案.md    ← 唯一权威设计文档：六层架构/接口定义/表结构/
-│                               决策 D1~D14/版本路线/数据源实测记录(§12)/确认历史(§13)
-├── jc/                      ← 主包（所有代码）
-├── tests/                   ← unittest 套件（fixtures 用真实报文裁剪，不打网络）
-├── data/                    ← 运行数据：jingcai.db + autopoll.log + last_onsale.json
-│                               （原始报文留档，接口失效时供 LLM 自愈分析）
-├── exports/                 ← CSV 导出输出（可随时重新生成，不入包）
-└── reports/                 ← 每日策略报告输出目录（v0.4 起使用）
+│   ├── 00-框架设计方案.md    ← 唯一权威设计文档：架构/接口/决策 D1~D14/路线/实测(§12)/确认历史(§13)
+│   ├── 01-功能规格清单.md     ← 主线对照表：F/P 编号、偏离审计、逐版总结存档（治理机制）
+│   ├── 02-xG数据源选型报告.md ← v0.4 选型结论与实测证据（开工前必读；§9=决策确认状态，含 D17 解释）
+│   └── 03-v0.4开发指令书.md   ← v0.4 施工图：20 条文件级修改指令 + 参考实现全文（76 项测试通过）+ BF-1(§9)
+├── jc/                      ← 主包（所有代码，见下表）
+├── tests/                   ← 90 项 unittest（fixtures=真实报文裁剪，全程不打网络）
+├── data/                    ← 运行数据：jingcai.db（快照）+ autopoll.log + last_onsale.json
+│                               （**llm_secret.json 与 healer.log 已按规范从包内排除**）
+├── exports/                 ← CSV 输出（可随时再生成；包内为空目录，git 忽略）
+└── reports/                 ← 每日策略报告输出目录（v0.5 起使用）
+
+竞彩足球策略工具_v0.4调研/            ← 包内第二个顶层目录（参考沙箱，已排除 raw/ 共 77MB）
+├── _scripts/  ← 调研期脚本（抓取/校验/建模实验，51 文件）
+├── proto/     ← 参考实现原件（42 文件；docs/03 已全文收录，此为可运行原件）
+├── fixtures_ref/ ← 参考测试夹具
+└── out/       ← 调研产出（对比矩阵/实验结果等）
 ```
 
 ### `jc/` 包内逐模块
 
 | 文件 | 作用与目的 | 关键点 |
 |------|-----------|--------|
-| `__init__.py` | 版本号 | 当前 0.2.3 |
+| `__init__.py` | 版本号 | 当前 0.3.2 |
 | `__main__.py` | `python -m jc` 入口 | |
-| `config.py` | **全部可调参数**：五大联赛白名单、采集节奏（BASE=240/ACCEL=120/DISCOVERY=30min、ACCEL_WINDOW_H=8）、预算（15元/4串）、信号阈值、LLM 端点留位 | 改配置不改代码；路径常量也在这 |
-| `models.py` | 全部数据结构：Match/Odds3Way/Prob3/Signal/Leg/Bet/Portfolio | Prob3.make 自动归一化 |
-| `datasource/specio.py` | spec 机制通用件：加载 spec JSON、路径解析（含通配符拍平）、HTTP GET（浏览器头+≥30s 间隔）、成功判据 | SpecError 是接口失效的统一信号 |
-| `datasource/sporttery.py` | 体彩官方接口适配器：解析**完全由 spec 驱动**，代码只含领域归一化（'[英超2]'→2、字符串赔率→float 等） | 离线 fixture 模式供测试；原始报文留档 data/last_onsale.json |
-| `datasource/specs/sporttery_on_sale.json` | **在售+赔率接口规则**（端点/参数/字段映射/单关定位），verified_at=2026-10-30 | 接口变了改这个文件，代码不动 |
-| `datasource/snapshot.py` | 手动全量快照：场次 upsert + 赔率幂等入库 + 信号落库 | |
-| `datasource/collector.py` | **智能采集调度核心**：full_interval_min（节奏判定）/autopoll_once（单周期：一次请求同时做发现+到期全量）；状态存 collector_state 表 | 巡检模式只写新场次，不动已知轨迹 |
-| `datasource/healer.py` | LLM spec 自愈占位（v0.3）：接口失效时大模型读报文重生成 spec，人工确认后生效 | 需在 config 填 LLM_BASE_URL/KEY/MODEL |
-| `storage/db.py` | SQLite 全部 7 张表的建表/迁移/读写；在线备份 backup_to | 打开老库自动迁移（signals.basis_ts） |
-| `storage/csv_export.py` | CSV 导出：odds_full 宽表（赔率 JOIN 场次）+ 全部表 | utf-8-sig（Excel 中文不乱码） |
-| `analysis/implied.py` | 隐含概率数学：sum_inverse/payout_ratio/implied_probs（去水）/edge | 纯函数 |
-| `analysis/signals.py` | 轨迹信号 v1：open_move（初→现≥3%）/steady_drop（≥3快照单调累计≥5%）/late_shift（开赛3h内相邻≥4%） | 强度=幅度/15% 封顶 1.0；detail 是人话 |
+| `config.py` | **全部可调参数**：五大联赛白名单、采集节奏（BASE=240/ACCEL=120/DISCOVERY=30、ACCEL_WINDOW_H=8、宽限 5min）、预算（15元/4串）、信号阈值、懂球帝间隔 1.5s | 改配置不改代码 |
+| `models.py` | 全部数据结构：Match/Odds3Way/MatchResult(含半场+收盘赔率)/Prob3/Signal/Leg/Bet/Portfolio | Prob3.make 自动归一化 |
+| `datasource/specio.py` | spec 机制通用件：加载/路径解析（通配符递归拍平）/HTTP GET+文本（浏览器头+按源最小间隔）/成功判据 | SpecError 是接口失效的统一信号 |
+| `datasource/sporttery.py` | 体彩适配器：在售+赛果两接口，解析完全由 spec 驱动；winFlag H/D/A→W/D/L；自动翻页 | 离线 fixture 供测试；在售原始报文留档 last_onsale.json |
+| `datasource/specs/*.json` | **三个接口规则**：sporttery_on_sale（在售+赔率+单关）/sporttery_results（赛果+收盘赔率）/dongqiudi_odds（欧赔+凯利） | 接口变了改 spec 不改代码；candidates/ 为自愈产物（git 忽略） |
+| `datasource/snapshot.py` | 手动全量快照：场次 upsert+赔率幂等入库+信号落库 | |
+| `datasource/collector.py` | **智能采集调度核心**：节奏判定（4h/赛前8h内2h+宽限）/autopoll_once（一次请求同时做发现+到期全量+到期结算）/SpecError 时自动走 LLM 自愈 | 巡检只写新场次；调度状态存 collector_state |
+| `datasource/dongqiudi.py` | 懂球帝参考源：竞彩频道 SSR 页按**竞彩编号 tag** 映射比赛ID；欧赔接口（各公司初盘/即时+凯利+平均/最高/最低，含"竞彩官方" cid=1129）；refsync_once | 仅分析参考，不构成标的 |
+| `datasource/healer.py` | **LLM spec 自愈**（P3）：密钥仅从 data/llm_secret.json 读（缺失即整体关闭）；模型锁定 deepseek-flash；每次调用写 data/healer.log；候选经结构校验+留档报文试解析+失败回传重试一次；写入 specs/candidates/ 待人工 apply（旧 spec 自动备份） | LLM 只产候选，绝不自动上线 |
+| `storage/db.py` | SQLite 全部 9 张表的建表/迁移/读写；在线备份 backup_to；matches_without_result（结算候选）/ref 读写 | 打开老库自动迁移（signals.basis_ts、match_results 收盘列） |
+| `storage/csv_export.py` | CSV 导出：odds_full 宽表 + 9 张表 | utf-8-sig（Excel 中文不乱码） |
+| `analysis/implied.py` | 隐含概率数学：去水归一/返奖率/edge | 纯函数 |
+| `analysis/signals.py` | 轨迹信号 v1：open_move/steady_drop/late_shift | 强度=幅度/15% 封顶；detail 是人话 |
 | `analysis/persist.py` | 信号落库：全量轮后对全部有轨迹场次计算并持久化 | basis_ts 幂等去重，赔率演变留痕 |
-| `analysis/model.py` | 概率融合模型占位（v0.4）：去水概率+信号修正±8pp | v2 接 xG 回归 |
-| `strategy/` `tracker/` `report/` | 空占位包：v0.4 策略层 / v0.3+v0.5 结算统计 / v0.4 日报 | 设计文档 §4/§5 有接口契约 |
-| `cli.py` | 命令行（argparse）：全部子命令、智能日期解析（today/+N/YYYY-MM-DD/all）、selftest | stdout 强制 utf-8 |
+| `analysis/model.py` | 概率融合模型占位（v0.5）：去水概率+信号修正±8pp | v0.4 的 xG 模型按 docs/03 并入 |
+| `tracker/settle.py` | 赛果结算：settle_range 显式区间 / settle_pending 自动（开赛+3h 且无果才触发，无候选零接口调用）；写 match_results+修正完赛 status | 挂在 autopoll 全量轮自动执行 |
+| `strategy/` `report/` | 空占位包：v0.5 策略层 / v0.5 日报 | 设计文档 §4/§5 有接口契约 |
+| `cli.py` | 命令行（argparse）：13 个子命令、智能日期解析（today/+N/YYYY-MM-DD/all）、分级 selftest | stdout 强制 utf-8 |
 
-### `tests/` 测试套件（68 项）
+### `tests/` 测试套件（90 项，分级执行约定见 D13）
 
 | 文件 | 覆盖 |
 |------|------|
-| test_implied.py | 概率数学（归一/排序/edge 符号） |
-| test_signals.py | 三类信号的触发/不触发/阈值边界/排序 |
-| test_db.py | 建表幂等/upsert/赔率去重/历史排序/赛果 upsert/**备份一致性** |
+| test_implied.py | 概率数学 |
+| test_signals.py | 三类信号触发/阈值/排序 |
+| test_db.py | 建表幂等/upsert/赔率去重/赛果 upsert/**备份一致性** |
 | test_filter.py | 五大联赛过滤 |
-| test_parse.py | spec 机制（加载/路径/通配符/成功判据）+ 官方报文解析（字段归一/官方时戳/单关/无赔率场） |
-| test_collector.py | 节奏判定（8h窗口/边界/已开赛不触发）、autopoll 全量与巡检、晚挂出捕获、状态跨重启、**启动抖动回归** |
-| test_persist.py | 信号落库幂等/演变留痕/字段正确性/老库迁移 |
-| test_export.py | CSV 导出（宽表 JOIN/BOM/非法表名拒绝） |
-| test_snapshot_cli.py | CLI 端到端（list/analyze/autopoll/export 离线跑通） |
+| test_parse.py | spec 机制 + 在售报文解析（官方时戳/单关/无赔率场） |
+| test_collector.py | 节奏判定/autopoll 全量与巡检/晚挂出捕获/状态跨重启/启动抖动回归/**自动结算** |
+| test_persist.py | 信号落库幂等/演变留痕/老库迁移 |
+| test_settle.py | 赛果解析（winFlag→W/D/L）/区间结算/幂等/自动模式 |
+| test_dongqiudi.py | SSR 映射解析（跳过已完赛行）/欧赔解析（无效赔率跳过）/refsync 幂等 |
+| test_healer.py | 密钥加载四路径/禁用不写日志/模型锁定断言/候选校验拒绝/试解析/应用备份 |
+| test_export.py | CSV 导出（宽表/BOM/非法表名拒绝） |
+| test_snapshot_cli.py | CLI 端到端（list/analyze/autopoll/export/settle/refsync/selftest 分级） |
 
-约定：**每个版本交付时测试必须刷新并全绿**（用户决策 D13）。
+约定（D13，2026-11-11 更新）：**开发中只跑受影响模块（--only / selftest-fast），全量仅版本收尾执行且必须全绿**。
 
 ---
 
-## 6. 数据库表（`data/jingcai.db`，7 张）
+## 6. 数据库表（`data/jingcai.db`，9 张）
 
 | 表 | 内容 | 填充者 |
 |----|------|--------|
-| `matches` | 全部在售过场次（含非五大联赛，分析时过滤）：编号/联赛/主客/排名/开赛时间/单关标识/状态 | 采集自动 |
-| `odds_snapshots` | 赔率轨迹时间序列；**ts 用官方"最后调整时间"**，UNIQUE(match_id,ts) 幂等 | 采集自动 |
-| `match_results` | 赛果（比分+W/D/L） | v0.3 settle（可回补历史） |
-| `signals` | 轨迹信号；basis_ts=计算依据的最新快照时戳，UNIQUE(场次,类型,方向,basis_ts) | 全量轮自动（v0.2.2 起） |
-| `recommendations` | 每日推荐方案 | v0.4 |
-| `bet_outcomes` | 逐注结算明细 | v0.4/v0.5 |
+| `matches` | 全部在售过场次（含非五大，分析时过滤）：编号/联赛/主客/排名/开赛时间/单关标识/状态 | 采集自动 |
+| `odds_snapshots` | 赔率轨迹；**ts=官方最后调整时间**，UNIQUE(match_id,ts) 幂等 | 采集自动 |
+| `match_results` | 赛果：全场比分+W/D/L+**半场比分+收盘赔率** | settle 自动/回补 |
+| `signals` | 轨迹信号；basis_ts=计算依据快照时戳，UNIQUE(场次,类型,方向,basis_ts) | 全量轮自动 |
+| `ref_matches` | 竞彩场次↔懂球帝比赛ID 映射（按竞彩编号 tag 对齐） | refsync |
+| `ref_odds` | 懂球帝各公司欧赔/凯利（begin/now 两阶段，now 随 ts 推进留轨迹） | refsync |
+| `recommendations` | 每日推荐方案 | v0.5 |
+| `bet_outcomes` | 逐注结算明细 | v0.5/v0.6 |
 | `collector_state` | 采集调度状态（上次全量时间），断电重启不丢节奏 | 采集自动 |
 
-历史数据积累参考（2026-11-09 时点）：**177 场**（五大联赛 80）/ **569 条赔率快照** / **336 条信号**；轨迹覆盖 2026-10-29 ~ 2026-11-09（其中 10-31、11-01 缺失，见 §10）。
+**包内快照数据量（2026-12-09 20:06）**：514 场（五大 197，已完赛 471）/ **1929 条赔率快照**（跨度 10-29 ~ 12-09）/ **2842 条信号** / **471 场赛果**（自动结算持续运行）/ 323 行参考欧赔。轨迹缺口仅 10-31、11-01 两天（见 §10）。
 
 ---
 
@@ -169,26 +194,33 @@
 
 | 版本 | 日期 | 内容 | 测试 |
 |------|------|------|------|
-| v0.1.0 | 2026-10-30 | 骨架：六层架构、spec 驱动适配器、SQLite、隐含概率+轨迹信号、CLI；实机验证 55 场入库 | 42 |
-| v0.2.0 | 2026-11-02 | **智能采集调度**：4h 基础全量/开赛前 8h 内 2h/30min 新场次巡检（只写新挂出场次）；调度状态持久化；采集上线（计划任务 JC-Autopoll）；实机捕获 17 场晚挂出 | 53 |
-| v0.2.1 | 2026-11-02 | `export` CSV 命令（odds_full 宽表，Excel 友好）+ run_export.bat | 59 |
-| v0.2.2 | 2026-11-09 | **signals 落库接线**（修复"信号即算即显不落库"缺口）：basis_ts 幂等去重、演变留痕、老库自动迁移；存量一周轨迹回补 335 条 | 65 |
-| v0.2.3 | 2026-11-09 | `backup` 在线安全备份命令 + run_backup.bat（本次交接配套）；**修复**：计划任务秒级抖动导致全量被推迟一个巡检周期（4h 变 4.5h）——增加 5 分钟到期宽限 | 68 |
+| v0.1.0 | 2026-10-30 | 骨架：六层架构、spec 驱动适配器、SQLite、隐含概率+轨迹信号、CLI；实机 55 场入库 | 42 |
+| v0.2.0 | 2026-11-02 | **智能采集调度**：4h/赛前8h内2h/30min新场次巡检；调度状态持久化；采集上线；实机捕获 17 场晚挂出 | 53 |
+| v0.2.1 | 2026-11-02 | `export` CSV（odds_full 宽表）+ run_export.bat | 59 |
+| v0.2.2 | 2026-11-09 | **signals 落库接线**：basis_ts 幂等去重、演变留痕、老库迁移；存量回补 335 条 | 65 |
+| v0.2.3 | 2026-11-09 | `backup` 在线备份 + 双机模式 + 交接包 v0.2.3；修复计划任务秒级抖动（5min 宽限） | 68 |
+| v0.3.0 | 2026-11-09 | **P1 赛果结算**（spec 翻页/收盘赔率/自动结算，回补 169 场）+ **P2 懂球帝参考源**（tag 映射+欧赔/凯利，实机 323 行） | 80 |
+| v0.3.1 | 2026-11-11 | **P3 LLM spec 自愈**：密钥仅存 data/llm_secret.json（缺失即关闭）、锁 deepseek-flash、healer.log、双重校验+重试、候选人工应用；实机 deepseek-flash 验证（含候选被拒→重试成功全链路） | 89 |
+| v0.3.2 | 2026-11-11 | 测试分级（--only/selftest-fast，全量仅节点收尾）；采集工程收尾确认；**路线重排：xG 回归模型前移 v0.4，策略层顺延 v0.5** | 90 |
+| —（调研） | 2026-11-24~26 | **v0.4 第一步调研选型（分析师完成，未改代码）**：主源懂球帝/备源 Fotmob/Understat 淘汰；xG 自 2025-12-03 起才有；模型≈市场（融合不显著）；产出 docs/02 + docs/03（含 76 项测试通过的参考实现）；发现缺陷 **BF-1**（待 v0.3.3 修复） | 沙箱 76 |
 
-版本关系：v0.1 骨架 → v0.2.x 数据闭环完善（调度/导出/信号/备份）。**尚无分析结论类功能**（settle/recommend/stats 分别在 v0.3/v0.4/v0.5）。
+版本关系：v0.1 骨架 → v0.2.x 采集与数据闭环 → v0.3.x 结算/参考源/自愈/测试分级 → v0.4（当前）xG 回归模型 → v0.5 策略层日报 → v0.6 复盘统计。
 
 ---
 
 ## 8. 核心工作要点（接手必读）
 
-1. **官方 updateTime 做快照时戳**：官方接口只给"当前赔率"，但每条赔率自带最后调整时间（`had.updateDate/updateTime`）——快照用它入库，赔率轨迹的时点精度**不受轮询间隔限制**。这是整个信号体系的基石。
-2. **单关标识** = `poolList[poolCode=="HAD"].single == 1`（bettingSingle 是冗余字段）。
-3. **接口规则外置 spec**（D12）：端点/字段映射在 `jc/datasource/specs/*.json`，代码只含通用解析。接口变更→改 spec；失效→按 `docs/00` §12 的方法逆向新端点（先抓官方页面 JS 找 XHR），v0.3 后由 LLM 自愈生成候选 spec。
-4. **幂等去重三处**：赔率 UNIQUE(match_id, ts)；信号 UNIQUE(…, basis_ts)；采集可重复执行无副作用——所有命令都是"随时重跑安全"。
-5. **新场次巡检**（D14）：体彩存在"当天中午才挂出、当晚开赛"的场次（实测捕获过 17 场/次），巡检只写新场次数据以尽快捕捉初赔，不扰乱已知场次轨迹节奏。
-6. **测试约定**（D13）：每版交付必须刷新测试且全绿；fixtures 是真实报文裁剪，全程不打网络。
-7. **请求礼貌**：对官方接口带浏览器 UA+Referer，同进程 ≥30s 间隔，2h/30min 级频率，个人使用无反爬风险。
-8. **设计决策 D1~D14 全表**在 `docs/00-框架设计方案.md` §9，改任何行为先看这张表、有冲突先确认再动手（提纲确认制）。
+1. **官方 updateTime 做快照时戳**：每条赔率自带最后调整时间（`had.updateDate/updateTime`），快照用它入库——轨迹时点精度不受轮询间隔限制。信号体系的基石。
+2. **单关标识** = `poolList[poolCode=="HAD"].single == 1`。
+3. **接口规则外置 spec**（D12）：三个接口的端点/字段映射都在 `jc/datasource/specs/*.json`，代码只含通用解析。接口变更→改 spec；失效→按 `docs/00` §12 方法逆向（先抓官方页面 JS 找 XHR），或由 LLM 自愈生成候选 spec（人工确认后生效）。
+4. **幂等去重**：赔率 UNIQUE(match_id,ts)；信号 UNIQUE(…,basis_ts)；参考欧赔 UNIQUE(公司,阶段,ts)；赛果 upsert——所有命令"随时重跑安全"。
+5. **新场次巡检**（D14）：体彩存在"当天中午才挂出、当晚开赛"的场次，巡检只写新场次以尽快捕捉初赔，不扰乱已知轨迹节奏。
+6. **赛果接口字段**：`matchId` 与在售接口同源；`sectionsNo999`=全场、`sectionsNo1`=半场；`winFlag` H/D/A→W/D/L；附带**收盘赔率** h/d/a（v0.5 价值分析的数据基础）。**坑：未开售比赛 winFlag 为空会被必填校验整行丢弃——即 BF-1，修复要求见 docs/03 §9（spec 与代码都要改）**。
+7. **懂球帝映射只能走竞彩编号 tag**（比赛级），不能靠队名匹配（约 25% 队名不一致）；欧赔公司名被源站打码，以 cid 为稳定标识（竞彩官方 cid=1129）。
+8. **xG 三个必须知道**（docs/02）：①懂球帝 xG **自 2025-12-03 起才有**，更早比赛没有；②实测模型与市场几乎一样准，融合改善统计上不显著——**模型是参考锚点，不是投注信号**；③映射只走竞彩编号。
+9. **分级测试**（D13）：开发中 `selftest --only <模块>` / `selftest-fast`；全量仅版本收尾。
+10. **请求礼貌**：官方接口浏览器 UA+Referer+同进程 ≥30s；懂球帝 1.5s；LLM 仅自愈触发时调用。
+11. **设计决策 D1~D14 全表**在 `docs/00` §9；治理机制（每版总结/清单刷新/偏离判定）在 `docs/01` §4——改任何行为先看这两处，有冲突先确认（提纲确认制）。
 
 ---
 
@@ -196,37 +228,74 @@
 
 | 用途 | 端点 | 状态 |
 |------|------|------|
-| 在售场次+赔率（胜平负+让球+排名+单关） | `GET webapi.sporttery.cn/gateway/jc/football/getMatchCalculatorV1.qry?poolCode=hhad,had&channel=c` | ✅ spec 已驱动，2026-10-30 验证 |
-| 赛果（按日期回查，可回补历史） | `GET webapi.sporttery.cn/gateway/uniform/football/getUniformMatchResultV1.qry?matchBeginDate=..&matchEndDate=..&leagueId=&pageSize=&pageNo=&isFix=0&matchPage=1&pcOrWap=1` | ✅ 2026-10-30 验证；**必须带**浏览器 UA + `Referer: https://www.sporttery.cn/jc/zqsgkj/`（旧路径 getMatchResultV1 已 403） |
-| 懂球帝聚合欧赔（参考源） | `m.dongdianqiu.com/matchDetail/{id}/lotteryOddsNew` 页面可达，赔率需 JS 渲染 | v0.3 逆向其 XHR |
+| 在售场次+赔率 | `GET webapi.sporttery.cn/gateway/jc/football/getMatchCalculatorV1.qry?poolCode=hhad,had&channel=c` | ✅ spec 驱动 |
+| 赛果（按日期回查历史） | `GET webapi.sporttery.cn/gateway/uniform/football/getUniformMatchResultV1.qry?matchBeginDate=..&matchEndDate=..&leagueId=&pageSize=&pageNo=&isFix=0&matchPage=1&pcOrWap=1` | ✅ spec 驱动；**必须带**浏览器 UA + `Referer: https://www.sporttery.cn/jc/zqsgkj/` |
+| 懂球帝欧赔/凯利 | `GET sport-data.dongqiudi.com/soccer/biz/dqd/v1/match/odds/index/{dqd_id}?app=dqd&lang=zh-cn&cmp_type=soccer&platform=android` | ✅ spec 驱动（v0.3.0 逆向自页面 JS） |
+| 懂球帝竞彩映射页 | `GET m.dongdianqiu.com/jingcai`（SSR 渲染行含竞彩编号tag+比赛ID） | ✅ 正则解析，跳过已完赛行 |
+| 懂球帝 xG（v0.4 数据线） | 见 `docs/02` 选型报告（主源懂球帝分析数据、备源 Fotmob） | 待 v0.4.0 实施（docs/03 T 系列） |
 
-LLM 自愈（v0.3）：`config.py` 的 `LLM_BASE_URL/LLM_API_KEY/LLM_MODEL` 填任意 OpenAI 兼容端点即可启用。
+LLM 自愈（v0.3.1，可选功能默认关闭）：启用条件=项目 `data/` 下存在 `llm_secret.json`（含 api_key）。密钥**只存该文件**——不进代码、不进 git、**交接打包必须排除**；文件缺失即功能整体关闭，不影响采集主流程。模型锁定 `deepseek-flash`；每次实际调用写 `data/healer.log`；命令：`jc heal --status` / `jc heal`（自检）/ `jc heal --apply <候选>`。
 
 ---
 
 ## 10. 已知问题与注意事项
 
-1. **完赛场次 status 滞留 Selling**：在售接口不再返回已完赛场次，状态无从更新。无实害（调度已防护：已开赛场次不触发加密节奏）；v0.3 settle 拉赛果时顺带修正。
-2. **10-31、11-01 两天轨迹缺失**：计划任务 11-02 才注册。赔率轨迹不可回补（官方无历史赔率接口）；这两天**赛果**仍可由 v0.3 回补。
-3. **"四串三"不是官方过关方式**：v0.4 策略层落地时按官网过关表映射（预算内可选：4串1=2元、4串5=10元、4串6=12元）。
-4. **返奖率口径**：`list` 显示的 ~87.8% 是单场赔率组合的数学隐含返还率；政策口径 ~73% 含发行费等。对单注 EV 计算以前者为准。
-5. Windows 下直接复制使用中的 `.db` 文件可能碰到句柄占用——**同步一律用 `jc backup` 产物**，不要直接拷 `data\jingcai.db`。
-6. 采集 bat 用 `%~dp0` 自定位且全 ASCII——移动/改名目录、路径含中文都不受影响；但**不要**在 bat 里硬编码路径。
+1. **BF-1（已确认待修，v0.3.3 第一项）**：11 场未开售比赛的赛果行 `winFlag` 为空，被 spec 必填校验整行丢弃 → 永不结算、status 卡在 Selling。**修改共 4 处（spec 与代码都要改，只改代码不生效）**，以 `docs/03` §9 为准。
+2. **10-31、11-01 两天轨迹缺失**：计划任务 11-02 才注册；赔率轨迹不可回补（官方无历史赔率接口）。这两天**赛果已由 settle 回补**，不影响结果类分析。
+3. **"四串三"不是官方过关方式**：v0.5 策略层按官网过关表映射（预算内：4串1=2元、4串5=10元、4串6=12元）。
+4. **返奖率口径**：`list` 显示的 ~87.8% 是单场赔率组合的数学隐含返还率；政策口径 ~73% 含发行费等。单注 EV 计算以前者为准。
+5. **CLI 占位文案滞后**：`recommend` 帮助文案写 v0.4，路线调整后实为 v0.5（`stats` 同理 v0.6）——纯文案，Coding Agent 顺带修正即可。
+6. Windows 下直接复制使用中的 `.db` 可能碰到句柄占用——**同步一律用 `jc backup` 产物**。
+7. **交接/打包必须排除**：`data/llm_secret.json`（密钥）、`data/healer.log`、`jc/datasource/specs/candidates/`（自愈产物）、`data/backups/`、`exports/`、`__pycache__/`、沙箱 `raw/`（77MB 原始抓取，可再生成）。
+8. 采集 bat 用 `%~dp0` 自定位且全 ASCII——移动/改目录名、路径含中文均不受影响；**不要**在 bat 里硬编码路径。
 
 ---
 
-## 11. 路线图与待办
+## 11. 路线图与待办（以 docs/03 为准）
 
 | 版本 | 内容 | 前置条件 |
 |------|------|---------|
-| v0.3 | 赛果结算 settle + 10-30 以来历史赛果回补 + 完赛 status 修正；懂球帝参考源（逆向 XHR）；LLM spec 自愈 | LLM 部分需提供 API 配置，其余无 |
-| v0.4 | 策略层：候选筛选→价值检测(edge≥3%)→组合生成(≤4串,官方过关表)→15元注分配→**17:00 三方案日报**；跨源背离信号；增量同步方案 | v0.3 建议先行 |
-| v0.5 | 复盘统计：命中率/ROI/分串关档位 | v0.4 |
-| v1.0+ | xG 回归模型（两队预期进球→泊松→比分矩阵→胜平负），与市场概率融合 | 用户提出（D11），不急 |
+| v0.3.3 | 缺陷修复 BF-1（docs/03 §9，4 处修改） | 无 |
+| v0.4.0 | xG 数据线：懂球帝 xG 适配入库+回填（docs/03 T 系列；**T10 涉及 autopoll 挂钩，等 D17 确认**） | v0.3.3 |
+| v0.4.1 | 泊松回归模型：预期进球→比分矩阵→胜平负概率→与市场对照 | v0.4.0 |
+| v0.5 | 策略层（原 v0.4 内容 P4~P11）：概率融合→价值检测→组合生成→15元注分配→**17:00 三方案日报**→跨源背离→增量同步 | v0.4.1（概率基准） |
+| v0.6 | 复盘统计：命中率/ROI/分串关档位 | v0.5 |
+| v1.0+ | 概率融合升级（xG 权重）+（可选）历史赔率回补回测 | — |
+
+**仍待用户确认的一项：D17**（xG 同步是否挂进 autopoll；通俗解释见 docs/02 §9）。D17 确认前 docs/03 的 T10 暂缓，其余照常。
+
+---
 
 ## 12. 文档索引
 
 - `README.md` — 上手 + 计划任务注册/删除命令
 - `AGENTS.md` — 滚动交接入口（新会话先读它）
-- `docs/00-框架设计方案.md` — 权威设计：架构/接口/表结构/决策 D1~D14/路线/实测记录（§12）/确认历史（§13）
-- 本文档 — 一次性完整快照（打包时点），日常滚动更新看 AGENTS.md
+- `docs/00-框架设计方案.md` — 权威设计：架构/接口/表结构/决策 D1~D14/路线/实测记录(§12)/确认历史(§13)
+- `docs/01-功能规格清单.md` — 主线对照表：F/P 编号/偏离审计/版本总结存档（治理机制，每版必刷）
+- `docs/02-xG数据源选型报告.md` — v0.4 选型结论与实测证据（§9 决策确认状态）
+- `docs/03-v0.4开发指令书.md` — v0.4 施工图：20 条修改指令+参考实现全文+验收标准+BF-1
+- 本文档 — 完整快照（打包时点），日常滚动更新看 AGENTS.md
+
+---
+
+## 13. GitHub 同步指引（开发机执行）
+
+**入库范围**（.gitignore 已配好，直接 add 即可）：
+- ✅ `git add`：`jc/ tests/ docs/ *.md *.bat .gitignore`（代码+测试+文档+双击入口）
+- ❌ 自动被忽略（.gitignore）：`data/`（**含密钥与数据库，绝不上库**）、`exports/`、`__pycache__/`、`*.pyc`、`jc/datasource/specs/candidates/`（自愈产物）
+- ❌ 不入库：沙箱目录 `竞彩足球策略工具_v0.4调研/`（参考实现全文已在 docs/03；原件留开发机本地）
+
+首次建库建议流程：
+```bat
+cd /d "<解压目录>\竞彩足球策略工具"
+git init
+git add jc tests docs *.md *.bat .gitignore
+git status        ← 自查：不得出现 data/ 下任何文件（尤其 llm_secret.json）、exports/、candidates/
+git commit -m "v0.3.2 baseline: collection+settle+refsource+LLM-healer, 90 tests green"
+git remote add origin <仓库地址>
+git push -u origin main          ← 建议建仓时默认分支 main
+```
+
+分支约定：`main` 为可运行基线（每版收尾且 90 项全绿后才并入）；v0.4 开发在 `feature/v0.4` 分支进行，按 docs/03 的 T 系列逐步提交。**每次向 main 合并前跑一次全量 selftest**（治理机制 D13 的节点收尾要求）。
+
+密钥红线：`data/llm_secret.json` 在本交接包中已被排除；开发机若要启用 LLM 自愈，须自建该文件（格式见 README"LLM spec 自愈"节），**该文件永远不进 git**（`data/` 整目录已忽略，双保险）。

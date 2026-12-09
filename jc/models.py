@@ -39,10 +39,14 @@ class Odds3Way:
 @dataclass
 class MatchResult:
     match_id: str
-    score: str                    # "2:1"
+    score: str                    # 全场比分 "2:1"（主队视角在前）
     outcome: str                  # W / D / L（主队视角）
     league: str = ""
     match_num: str = ""
+    half_score: str | None = None         # 半场比分
+    closing_win: float | None = None      # 收盘赔率（赛果接口附带）
+    closing_draw: float | None = None
+    closing_lose: float | None = None
 
 
 @dataclass

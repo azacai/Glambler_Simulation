@@ -21,6 +21,7 @@ DISCOVERY_INTERVAL_MIN = 30         # 新场次发现巡检：每 30 分钟（�
 FULL_DUE_GRACE_MIN = 5              # 全量到期宽限：吸收计划任务启动时刻的秒级抖动
 REPORT_HOUR = 17                    # 每日 17:00 出投注建议
 REQUEST_MIN_INTERVAL_SEC = 30       # 同进程内对官方接口的最小请求间隔
+DQD_REQUEST_MIN_INTERVAL_SEC = 1.5  # 懂球帝参考源（CDN API，放宽）
 
 # ---- 预算与串关（D4/D6）----
 BET_UNIT_YUAN = 2.0
@@ -47,7 +48,7 @@ BROWSER_HEADERS = {
 }
 HTTP_TIMEOUT_SEC = 15
 
-# ---- LLM spec 自愈（D12，v0.2 启用）：任意 OpenAI 兼容端点 ----
-LLM_BASE_URL = ""                       # 例：https://open.bigmodel.cn/api/paas/v4
-LLM_API_KEY = ""
-LLM_MODEL = ""
+# ---- LLM spec 自愈（P3，v0.3.1）----
+# 密钥不写在任何代码文件中：仅从 data/llm_secret.json 读取
+# （该目录不进 git、不进交接包）。文件缺失/无 api_key → 自愈整体关闭。
+# 模型锁定 deepseek-flash（healer.py 常量，配置文件不可覆盖）。

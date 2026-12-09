@@ -84,9 +84,38 @@ class TestCli(unittest.TestCase):
         self.assertIn("去水概率", out)
 
     def test_autopoll_offline(self):
-        out = self._run("autopoll", "--fixture", str(FIXTURE))
+        results = config.TESTS_DIR / "fixtures" / "results_sample.json"
+        out = self._run("autopoll", "--fixture", str(FIXTURE),
+                        "--results-fixture", str(results))
         self.assertIn("全量快照", out)          # 尚无调度状态 → 首轮必为全量
         self.assertIn("下次全量", out)
+        self.assertIn("新结算赛果 4 场", out)   # 自动结算挂钩生效
+
+    def test_settle_command(self):
+        results = config.TESTS_DIR / "fixtures" / "results_sample.json"
+        out = self._run("settle", "--fixture", str(results))
+        self.assertIn("新结算 4 场", out)
+        self.assertIn("主胜 1", out)
+
+    def test_refsync_command(self):
+        out = self._run("refsync", "--date", "all", "--all-status",
+                        "--index-fixture",
+                        str(config.TESTS_DIR / "fixtures" / "dqd_index_sample.html"),
+                        "--odds-fixture",
+                        str(config.TESTS_DIR / "fixtures" / "dqd_odds_sample.json"))
+        self.assertIn("映射成功 2", out)
+        self.assertIn("欧赔入库新增 18 行", out)
+
+    def test_selftest_only_targets_subset(self):
+        # 分级测试：--only 只跑匹配文件，全量不在每次改动时执行（用户 2026-11-11 指定）
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            code = main(["selftest", "--only", "implied"])
+        self.assertEqual(code, 0)
+        out = buf.getvalue()
+        self.assertIn("定向 1 个文件：test_implied", out)
+        self.assertIn("test_sum_inverse", out)
+        self.assertNotIn("test_upsert", out)      # 其他文件的用例未执行
 
     def test_export_command(self):
         out_dir = Path(self.tmp.name) / "exports"

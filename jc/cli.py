@@ -158,9 +158,27 @@ def cmd_backup(args) -> int:
 
 
 def cmd_selftest(args) -> int:
+    """全量回归（版本收尾必跑）；--only 做开发中定向验证（只跑匹配的测试文件）。"""
+    import unittest
+
     loader = unittest.TestLoader()
-    suite = loader.discover(str(config.TESTS_DIR), pattern="test_*.py",
-                            top_level_dir=str(config.ROOT))
+    if args.only:
+        names = [n.strip() for n in args.only.split(",") if n.strip()]
+        matched = [f for f in sorted(config.TESTS_DIR.glob("test_*.py"))
+                   if any(n in f.stem for n in names)]
+        if not matched:
+            print(f"没有匹配 {args.only!r} 的测试文件"
+                  f"（可用：{'/'.join(f.stem for f in config.TESTS_DIR.glob('test_*.py'))}）")
+            return 2
+        suite = unittest.TestSuite()
+        for f in matched:
+            suite.addTests(loader.loadTestsFromName(f"tests.{f.stem}"))
+        scope = f"定向 {len(matched)} 个文件：{'/'.join(f.stem for f in matched)}"
+    else:
+        suite = loader.discover(str(config.TESTS_DIR), pattern="test_*.py",
+                                top_level_dir=str(config.ROOT))
+        scope = "全量"
+    print(f"[selftest] {scope}")
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
     return 0 if result.wasSuccessful() else 1
@@ -170,19 +188,31 @@ def cmd_autopoll(args) -> int:
     """单个智能采集周期：供计划任务每 30 分钟调用（推荐部署方式）。"""
     from .datasource.collector import autopoll_once
 
-    client = SportteryClient(fixture=args.fixture)
+    client = SportteryClient(fixture=args.fixture,
+                             results_fixture=args.results_fixture)
     db = DB(config.DB_PATH)
     try:
         r = autopoll_once(client, db)
     finally:
         db.close()
-    mode_cn = {"full": "全量快照", "discovery": "新场次巡检"}[r["mode"]]
+    mode_cn = {"full": "全量快照", "discovery": "新场次巡检",
+               "error": "采集失败"}[r["mode"]]
+    if r["mode"] == "error":
+        print(f"[{r['ran_at']}] {mode_cn}：{r['error']}")
+        if r.get("heal_candidate"):
+            print(f"  ★ LLM 自愈候选已生成：{r['heal_candidate']}"
+                  f"（人工确认后 jc heal --apply 应用）")
+        else:
+            print("  （LLM 自愈未启用：无 data/llm_secret.json，或生成失败，"
+                  "详见 data/healer.log）")
+        return 1
     print(f"[{r['ran_at']}] {mode_cn}"
           f"（当前节奏 {r['interval_min']}min，下次全量约 {r['next_full_in_min']:.0f} 分钟后）")
     for m in r["new_matches"]:
         print(f"  ★ 新场次 {m.match_num} {m.league} {m.home} vs {m.away}"
               f"（{m.match_time.strftime('%m-%d %H:%M')} 开赛）")
-    print(f"  新增赔率快照 {r['odds_added']} 条；新增信号 {r['signals_added']} 条")
+    extra = f"；新结算赛果 {r['settled_matches']} 场" if r.get("settled_matches") else ""
+    print(f"  新增赔率快照 {r['odds_added']} 条；新增信号 {r['signals_added']} 条{extra}")
     return 0
 
 
@@ -214,6 +244,95 @@ def cmd_watch(args) -> int:
             return 0
 
 
+def cmd_settle(args) -> int:
+    """赛果结算：默认自动结算全部到期未结算场次；--date/--from--to 指定区间。"""
+    from .tracker.settle import format_report, settle_pending, settle_range
+
+    client = SportteryClient(results_fixture=args.fixture)
+    db = DB(config.DB_PATH)
+    try:
+        if args.date:
+            r = settle_range(db, client, args.date, args.date)
+        elif args.frm and args.to:
+            r = settle_range(db, client, args.frm, args.to)
+        else:
+            r = settle_pending(db, client)
+    finally:
+        db.close()
+    print(format_report(r))
+    return 0
+
+
+def cmd_refsync(args) -> int:
+    """懂球帝参考源同步：映射窗口内五大联赛场次 → 抓欧赔入库。"""
+    from .datasource.dongqiudi import DongqiudiClient, refsync_once
+
+    client = DongqiudiClient(index_fixture=args.index_fixture,
+                             odds_fixture=args.odds_fixture)
+    db = DB(config.DB_PATH)
+    try:
+        dates = _parse_dates(args.date)
+        matches = db.get_matches(dates=dates or None, leagues=list(config.BIG_FIVE),
+                                 status=None if args.all_status else "Selling")
+        r = refsync_once(db, client, matches)
+    finally:
+        db.close()
+    print(f"窗口内场次 {r['matches']}：映射成功 {r['mapped']}，"
+          f"欧赔入库新增 {r['odds_rows']} 行（含各公司初盘/即时+平均值/最高/最低）")
+    for f in r["failed"]:
+        print(f"  失败：{f}")
+    return 0 if not r["failed"] else 1
+
+
+def cmd_heal(args) -> int:
+    """LLM spec 自愈：状态 / 自检实跑 / 人工应用候选。"""
+    import json
+
+    from .datasource import healer
+
+    if args.status:
+        cfg = healer.load_llm_config()
+        if cfg is None:
+            print(f"LLM 自愈：未启用（{healer.secret_path()} 缺失或无 api_key）")
+        else:
+            print(f"LLM 自愈：已启用（端点 {cfg.base_url}，模型锁定 {healer.MODEL_NAME}）")
+        log = healer.healer_log_path()
+        if log.exists():
+            tail = log.read_text(encoding="utf-8").splitlines()[-5:]
+            print(f"--- {log} 最近记录 ---")
+            for line in tail:
+                print(" ", line)
+        else:
+            print(f"（日志 {log} 尚无记录：自愈从未被调用）")
+        return 0
+
+    if args.apply:
+        target = healer.apply_candidate(args.apply)
+        print(f"已应用候选 → {target}（旧 spec 已备份于 candidates/）")
+        print("建议立即执行 python -m jc snapshot 验证新 spec")
+        return 0
+
+    # 默认：自检——用留档报文对当前 spec 实跑一次自愈管线（生成候选不生效）
+    cfg = healer.load_llm_config()
+    if cfg is None:
+        print(f"LLM 自愈未启用：{healer.secret_path()} 缺失或无 api_key。"
+              "功能关闭不影响采集主流程。")
+        return 2
+    raw_path = config.DATA_DIR / "last_onsale.json"
+    try:
+        raw_payload = json.loads(raw_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raw_payload = None
+    print(f"自检：spec={args.spec}，模型={healer.MODEL_NAME}，"
+          f"留档报文={'有' if raw_payload else '无'}")
+    candidate = healer.heal(args.spec, "自检：模拟接口结构校验失败", raw_payload)
+    if candidate:
+        print(f"管线正常，候选已生成 → {candidate}（未生效；--apply 应用）")
+        return 0
+    print("管线失败，详见 data/healer.log")
+    return 1
+
+
 def cmd_not_implemented(version: str):
     def handler(args) -> int:
         print(f"该命令按版本路线在 {version} 交付（见 docs/00-框架设计方案.md 第 10 节）。")
@@ -231,11 +350,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_snapshot)
 
     sp = sub.add_parser("autopoll", help="单个智能采集周期（计划任务每30分钟调用）")
-    sp.add_argument("--fixture", default=None, help="离线模式：指定报文 JSON（测试用）")
+    sp.add_argument("--fixture", default=None, help="离线模式：在售报文 JSON（测试用）")
+    sp.add_argument("--results-fixture", dest="results_fixture", default=None,
+                    help="离线模式：赛果报文 JSON（测试用）")
     sp.set_defaults(func=cmd_autopoll)
 
     sp = sub.add_parser("watch", help="常驻采集（巡检30min + 全量4h/赛前8h内2h）")
     sp.add_argument("--fixture", default=None)
+    sp.add_argument("--results-fixture", dest="results_fixture", default=None)
     sp.set_defaults(func=cmd_watch)
 
     sp = sub.add_parser("list", help="列出在售场次（默认今日起3天五大联赛）")
@@ -250,7 +372,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all-status", action="store_true")
     sp.set_defaults(func=cmd_analyze)
 
-    sub.add_parser("selftest", help="运行全量测试套件").set_defaults(func=cmd_selftest)
+    sp = sub.add_parser("selftest", help="全量测试（版本收尾必跑）")
+    sp.add_argument("--only", default=None,
+                    help="定向：逗号分隔的文件名子串，如 'db,collector'（开发中用）")
+    sp.set_defaults(func=cmd_selftest)
+
+    def _selftest_fast(args) -> int:
+        args.only = "implied,signals"     # 纯函数快测，秒级
+        return cmd_selftest(args)
+
+    sub.add_parser("selftest-fast", help="快测：只跑 implied/signals 纯函数用例").set_defaults(
+        func=_selftest_fast)
 
     sp = sub.add_parser("export", help="SQLite 数据导出 CSV（Excel 友好）")
     sp.add_argument("--table", default=None,
@@ -264,8 +396,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("recommend", help="生成投注策略日报（v0.4）") \
         .set_defaults(func=cmd_not_implemented("v0.4"))
-    sub.add_parser("settle", help="赛果结算（v0.3）") \
-        .set_defaults(func=cmd_not_implemented("v0.3"))
+    sp = sub.add_parser("settle", help="赛果结算（默认自动回补全部到期未结算）")
+    sp.add_argument("--date", default=None, help="只结算某天 YYYY-MM-DD")
+    sp.add_argument("--from", dest="frm", default=None, help="区间起点 YYYY-MM-DD")
+    sp.add_argument("--to", dest="to", default=None, help="区间终点 YYYY-MM-DD")
+    sp.add_argument("--fixture", default=None, help="离线模式：赛果报文 JSON（测试用）")
+    sp.set_defaults(func=cmd_settle)
+
+    sp = sub.add_parser("refsync", help="懂球帝参考源同步（映射+欧赔入库）")
+    sp.add_argument("--date", default="today,+1,+2")
+    sp.add_argument("--all-status", action="store_true")
+    sp.add_argument("--index-fixture", dest="index_fixture", default=None,
+                    help="离线：竞彩频道页 HTML（测试用）")
+    sp.add_argument("--odds-fixture", dest="odds_fixture", default=None,
+                    help="离线：欧赔报文 JSON（测试用）")
+    sp.set_defaults(func=cmd_refsync)
+
+    sp = sub.add_parser("heal", help="LLM spec 自愈（状态/自检/应用候选）")
+    sp.add_argument("--status", action="store_true", help="显示启用状态与日志尾部")
+    sp.add_argument("--spec", default="sporttery_on_sale", help="目标 spec 名")
+    sp.add_argument("--apply", default=None, help="应用候选 spec 文件（人工确认后）")
+    sp.set_defaults(func=cmd_heal)
     sub.add_parser("stats", help="命中率/ROI 统计（v0.5）") \
         .set_defaults(func=cmd_not_implemented("v0.5"))
     return p
