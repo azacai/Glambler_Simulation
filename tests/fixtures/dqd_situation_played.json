@@ -1,0 +1,145 @@
+{
+ "show_time_day": "11-21",
+ "show_time_min": "20:30",
+ "match": {
+  "id": "4483581",
+  "replace_id": "0",
+  "status": "Played",
+  "period": "FT",
+  "minute": "90",
+  "winner": "",
+  "start_play": "2026-11-21 12:30:00",
+  "timestamp": "1795270910",
+  "scheme": "dongqiudi:///match/4483581",
+  "competition": {
+   "id": "4",
+   "name": "英格兰足球顶级联赛",
+   "short_name": "英超",
+   "type": "soccer"
+  },
+  "season": {
+   "id": "27502",
+   "season_id": "27502",
+   "name": "2026/2027",
+   "season": "",
+   "current_season": 0
+  },
+  "round": {
+   "id": "527785",
+   "name": "联赛",
+   "gameweek": "11"
+  },
+  "team_A": {
+   "id": "529",
+   "name": "曼城",
+   "short_name": "曼城",
+   "fs": "1",
+   "hts": "0",
+   "ets": "",
+   "ps": "",
+   "ags": "",
+   "rank": {
+    "rank": 3
+   }
+  },
+  "team_B": {
+   "id": "520",
+   "name": "富勒姆",
+   "short_name": "富勒姆",
+   "fs": "1",
+   "hts": "1",
+   "ets": "",
+   "ps": "",
+   "ags": "",
+   "rank": {
+    "rank": 15
+   }
+  }
+ },
+ "info": {
+  "status": "Played",
+  "statistics": {
+   "team_A": {
+    "id": "529",
+    "name": "曼城"
+   },
+   "team_B": {
+    "id": "520",
+    "name": "富勒姆"
+   },
+   "list": [
+    {
+     "en_type": "",
+     "type": "黄牌",
+     "team_A": {
+      "value": 1,
+      "per": 25,
+      "class": "ranks_l"
+     },
+     "team_B": {
+      "value": 3,
+      "per": 75,
+      "class": ""
+     }
+    },
+    {
+     "en_type": "",
+     "type": "红牌",
+     "team_A": {
+      "value": 0,
+      "per": 0,
+      "class": ""
+     },
+     "team_B": {
+      "value": 0,
+      "per": 0,
+      "class": ""
+     }
+    },
+    {
+     "en_type": "",
+     "type": "击中门框",
+     "team_A": {
+      "value": 1,
+      "per": 100,
+      "class": ""
+     },
+     "team_B": {
+      "value": 0,
+      "per": 0,
+      "class": "ranks_l"
+     }
+    },
+    {
+     "en_type": "",
+     "type": "预期进球(xG)",
+     "team_A": {
+      "value": 1.87,
+      "per": 72,
+      "class": ""
+     },
+     "team_B": {
+      "value": 0.74,
+      "per": 28,
+      "class": "ranks_l"
+     }
+    },
+    {
+     "en_type": "",
+     "type": "跑动距离",
+     "team_A": {
+      "value": 116.6,
+      "per": 49,
+      "class": "ranks_l"
+     },
+     "team_B": {
+      "value": 119.04,
+      "per": 51,
+      "class": ""
+     }
+    }
+   ]
+  }
+ },
+ "matchid": 54483581
+}

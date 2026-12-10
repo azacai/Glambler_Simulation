@@ -68,6 +68,7 @@ def resolve_list(obj: Any, path: str) -> list[Any]:
 
 
 def check_success(payload: dict, spec: dict) -> None:
+    """按 success_checks 校验响应。三种判据：equals（等值）、exists（非空）、not_empty（非空列表/串）。"""
     for chk in spec.get("success_checks", []):
         value = resolve(payload, chk["path"])
         if "equals" in chk and value != chk["equals"]:
@@ -75,6 +76,27 @@ def check_success(payload: dict, spec: dict) -> None:
                 f"响应成功判据失败: {chk['path']}={value!r} (期望 {chk['equals']!r}); "
                 f"errorMessage={resolve(payload, 'errorMessage')!r}"
             )
+        if chk.get("exists") and value in (None, ""):
+            raise SpecError(
+                f"响应成功判据失败: {chk['path']} 缺失; "
+                f"errorMessage={resolve(payload, 'errorMessage')!r}"
+            )
+        if chk.get("not_empty") and not value:
+            raise SpecError(
+                f"响应成功判据失败: {chk['path']} 为空列表; "
+                f"errorMessage={resolve(payload, 'errorMessage')!r}"
+            )
+
+
+def find_one(obj: Any, path: str, where: dict) -> Any:
+    """按路径取列表，返回首个满足 where（字段等值，按字符串比较）的条目；无则 None。
+
+    如 find_one(payload, "info.statistics.list.*", {"type": "预期进球(xG)"})。
+    """
+    for e in resolve_list(obj, path):
+        if isinstance(e, dict) and all(str(e.get(k)) == str(v) for k, v in where.items()):
+            return e
+    return None
 
 
 _last_request_ts = 0.0

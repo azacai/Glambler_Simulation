@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from ..models import Match, MatchResult, Odds3Way
+from ..models import Match, MatchResult, Odds3Way, XgMatch
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS matches(
@@ -102,6 +102,23 @@ CREATE TABLE IF NOT EXISTS ref_odds(
     fetched_at TEXT NOT NULL,
     UNIQUE(dqd_id, bookmaker, stage, ts)
 );
+
+CREATE TABLE IF NOT EXISTS xg_matches(
+    dqd_match_id TEXT PRIMARY KEY,        -- 懂球帝比赛ID（长ID形态，如 54483581）
+    league TEXT NOT NULL,                 -- 英超/西甲/意甲/德甲/法甲
+    competition_id INTEGER NOT NULL,     -- 懂球帝 competition_id（英超4/西甲3/德甲5/意甲9/法甲12）
+    season TEXT NOT NULL,                 -- "2026/2027"
+    gameweek INTEGER,
+    kickoff TEXT NOT NULL,                -- 开赛时间（北京时间，与 matches.match_time 同口径）
+    home_team_id INTEGER NOT NULL,        -- 懂球帝球队ID（短ID）
+    away_team_id INTEGER NOT NULL,
+    home_name TEXT, away_name TEXT,
+    status TEXT NOT NULL,                 -- Played / Fixture / ...
+    home_goals INTEGER, away_goals INTEGER,
+    home_xg REAL, away_xg REAL,           -- NULL = 尚无 xG（未完赛或未覆盖），不是 0
+    fetched_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_xg_matches_kickoff ON xg_matches(kickoff);
 """
 
 
@@ -365,6 +382,97 @@ class DB:
     def ref_odds_count(self) -> int:
         return int(self.conn.execute(
             "SELECT COUNT(*) AS c FROM ref_odds").fetchone()["c"])
+
+    # ---------- xG 数据（v0.4）----------
+    # 判定"内容未变"的比较字段（不含 fetched_at）
+    _XG_SAME_FIELDS = ("league", "competition_id", "season", "gameweek", "kickoff",
+                       "home_team_id", "away_team_id", "home_name", "away_name",
+                       "status", "home_goals", "away_goals", "home_xg", "away_xg")
+
+    def upsert_xg_match(self, x: XgMatch) -> str:
+        """插入或刷新一场比赛的身份与 xG（幂等）。返回 "inserted" / "updated" / "same"。"""
+        old = self.get_xg_match(x.dqd_match_id)
+        if old is not None and all(getattr(old, f) == getattr(x, f) for f in DB._XG_SAME_FIELDS):
+            return "same"
+        self.conn.execute(
+            """
+            INSERT INTO xg_matches(dqd_match_id, league, competition_id, season, gameweek, kickoff,
+                                   home_team_id, away_team_id, home_name, away_name, status,
+                                   home_goals, away_goals, home_xg, away_xg, fetched_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(dqd_match_id) DO UPDATE SET
+                league=excluded.league, competition_id=excluded.competition_id, season=excluded.season,
+                gameweek=excluded.gameweek, kickoff=excluded.kickoff,
+                home_team_id=excluded.home_team_id, away_team_id=excluded.away_team_id,
+                home_name=excluded.home_name, away_name=excluded.away_name, status=excluded.status,
+                home_goals=excluded.home_goals, away_goals=excluded.away_goals,
+                home_xg=excluded.home_xg, away_xg=excluded.away_xg, fetched_at=excluded.fetched_at
+            """,
+            (x.dqd_match_id, x.league, x.competition_id, x.season, x.gameweek,
+             x.kickoff.isoformat(timespec="seconds"), x.home_team_id, x.away_team_id,
+             x.home_name, x.away_name, x.status, x.home_goals, x.away_goals,
+             x.home_xg, x.away_xg, _now_iso()),
+        )
+        self.conn.commit()
+        return "updated" if old is not None else "inserted"
+
+    def _row_to_xg(self, r) -> XgMatch:
+        return XgMatch(
+            dqd_match_id=r["dqd_match_id"], league=r["league"],
+            competition_id=r["competition_id"], season=r["season"],
+            gameweek=r["gameweek"], kickoff=datetime.fromisoformat(r["kickoff"]),
+            home_team_id=r["home_team_id"], away_team_id=r["away_team_id"],
+            home_name=r["home_name"] or "", away_name=r["away_name"] or "",
+            status=r["status"], home_goals=r["home_goals"], away_goals=r["away_goals"],
+            home_xg=r["home_xg"], away_xg=r["away_xg"],
+        )
+
+    def get_xg_match(self, dqd_match_id) -> XgMatch | None:
+        r = self.conn.execute("SELECT * FROM xg_matches WHERE dqd_match_id=?",
+                              (str(dqd_match_id),)).fetchone()
+        return self._row_to_xg(r) if r else None
+
+    def get_xg_matches(self, before: datetime | None = None, competitions=None,
+                       with_xg_only: bool = False, played_only: bool = False) -> list[XgMatch]:
+        """按条件取 xG 场次（按开赛时间升序）。before = 只取此时刻之前开赛的。"""
+        sql, args = "SELECT * FROM xg_matches WHERE 1=1", []
+        if before is not None:
+            sql += " AND kickoff < ?"
+            args.append(before.isoformat(timespec="seconds"))
+        if competitions:
+            sql += f" AND competition_id IN ({','.join('?' * len(competitions))})"
+            args += list(competitions)
+        if with_xg_only:
+            sql += " AND home_xg IS NOT NULL AND away_xg IS NOT NULL"
+        if played_only:
+            sql += " AND status = 'Played'"
+        sql += " ORDER BY kickoff, dqd_match_id"
+        return [self._row_to_xg(r) for r in self.conn.execute(sql, args)]
+
+    def xg_team_ids(self) -> set[int]:
+        rows = self.conn.execute(
+            "SELECT home_team_id AS t FROM xg_matches "
+            "UNION SELECT away_team_id FROM xg_matches").fetchall()
+        return {r["t"] for r in rows}
+
+    def xg_team_names(self) -> dict[int, str]:
+        """球队ID → 名称（取自 xg_matches 两侧；以懂球帝名称为准）。"""
+        rows = self.conn.execute(
+            "SELECT home_team_id AS t, home_name AS n FROM xg_matches "
+            "UNION SELECT away_team_id, away_name FROM xg_matches").fetchall()
+        return {r["t"]: r["n"] for r in rows if r["n"]}
+
+    def xg_count(self, with_xg: bool = False) -> int:
+        sql = "SELECT COUNT(*) AS c FROM xg_matches"
+        if with_xg:
+            sql += " WHERE home_xg IS NOT NULL AND away_xg IS NOT NULL"
+        return int(self.conn.execute(sql).fetchone()["c"])
+
+    def latest_xg_season(self) -> str | None:
+        r = self.conn.execute(
+            "SELECT season FROM xg_matches WHERE season != '' "
+            "ORDER BY kickoff DESC LIMIT 1").fetchone()
+        return r["season"] if r else None
 
     # ---------- 信号 ----------
     def add_signal(self, match_id: str, kind: str, side: str,

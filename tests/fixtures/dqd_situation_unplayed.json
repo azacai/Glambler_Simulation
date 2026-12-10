@@ -1,0 +1,37 @@
+{
+ "show_time_day": "11-25",
+ "show_time_min": "04:00",
+ "match": {
+  "id": "4577335",
+  "status": "Fixture",
+  "period": "",
+  "start_play": "2026-11-24 20:00:00",
+  "scheme": "dongqiudi:///match/4577335",
+  "competition": {
+   "id": "6",
+   "name": "欧洲冠军联赛",
+   "short_name": "欧冠"
+  },
+  "season": {
+   "name": "2026/2027"
+  },
+  "round": {
+   "gameweek": "5"
+  },
+  "team_A": {
+   "id": "529",
+   "name": "曼城",
+   "fs": ""
+  },
+  "team_B": {
+   "id": "1068",
+   "name": "那不勒斯",
+   "fs": ""
+  }
+ },
+ "info": {
+  "status": "Fixture",
+  "statistics": []
+ },
+ "matchid": 54577335
+}

@@ -16,7 +16,7 @@ cd 竞彩足球策略工具
 python -m jc autopoll        # 一键智能采集（推荐日常入口）
 python -m jc list            # 今日起3天五大联赛场次一览
 python -m jc analyze         # 隐含概率 + 赔率轨迹信号
-python -m jc selftest        # 全量测试（90项）
+python -m jc selftest        # 全量测试（159项）
 ```
 
 ## 数据说明（克隆后首次使用）
@@ -51,8 +51,11 @@ python -m jc selftest        # 全量测试（90项）
 | `watch` | 常驻采集（同上逻辑循环执行） | v0.2 ✅ |
 | `snapshot [--fixture xx.json]` | 手动全量快照（忽略节奏，立即全量） | v0.1 ✅ |
 | `list [--date today,+1,+2\|all] [--all-leagues] [--all-status]` | 场次列表（含赔率/返奖率/单关/快照数） | v0.1 ✅ |
-| `analyze [--date ...]` | 去水概率 + 赔率轨迹信号（open_move/steady_drop/late_shift） | v0.1 ✅ |
-| `selftest` | 运行测试套件 | v0.1 ✅ |
+| `analyze [--date ...]` | 去水概率 + 赔率轨迹信号（open_move/steady_drop/late_shift）+ xG 模型行 | v0.1 ✅ |
+| `xgsync [--date ...] [--backfill N]` | xG 数据同步：竞彩编号映射 + 逐场赛况 xG + 球队整季赛程；幂等可随时重跑续上 | v0.4 ✅ |
+| `xgratings` | 五大联赛球队攻防参数表（xG 泊松回归） | v0.4 ✅ |
+| `xgeval [--from --to]` | xG 模型 vs 市场基线（log-loss/Brier/RPS + 配对显著性） | v0.4 ✅ |
+| `selftest [--only xx]` | 运行测试套件（全量 159 项 / 定向子集） | v0.1 ✅ |
 | `export [--table xx] [--out 目录]` | SQLite → CSV 导出（odds_full 赔率宽表+全部表，Excel 友好） | v0.2 ✅ |
 | `backup [--out 文件.db]` | 数据库在线安全备份（不停采集，双机同步/迁移用） | v0.2 ✅ |
 | `settle [--date/--from/--to]` | 赛果结算（默认自动回补全部到期未结算；autopoll 亦自动结算） | v0.3 ✅ |
@@ -78,6 +81,26 @@ schtasks /Create /TN "JC-Autopoll" /TR "\"C:\your\path\竞彩足球策略工具\
 ```
 
 删除任务：`schtasks /Delete /TN "JC-Autopoll" /F`
+
+## xG 数据线与模型（v0.4）
+
+以"期望进球"为锚的第二条概率来源：懂球帝逐场 xG → 泊松回归（球队攻防参数）→ 赛前预期进球 λ → 比分矩阵 → 胜平负概率，与体彩去水概率对照（`analyze` 可见）并以 w=0.2 对数线性融合。
+
+```bash
+python -m jc xgsync                    # 日常：映射+赛况+窗口球队赛程（幂等，随时重跑续上）
+python -m jc xgsync --backfill 1       # 历史回填：约 2390 次请求 / 86 分钟 / 52MB，可分多次跑
+python -m jc xgratings                 # 各联赛攻防表（进攻/防守为对数尺度原值，未锐化）
+python -m jc xgeval                    # 模型 vs 市场基线评估（含配对显著性，样本小时区间跨 0 即不显著）
+```
+
+已知边界（使用前必读）：
+
+- **xG 历史从 2025-12-03 开始**，更早的比赛没有（不是抓取失败，不要重试）；
+- 场次对齐只走**竞彩编号 → 懂球帝比赛 ID** 的比赛级映射（约 25% 队名不一致，禁止队名对齐）；
+- 模型只用联赛比赛（不含杯赛/伤停/轮换/战意）；新球队攒够 5 场前不出预测；
+- **实测结论（如实记录）**：模型与市场几乎一样准，融合改善统计上不显著；**模型大幅偏离市场时，出错的多半是模型**——偏离提示不能当投注信号（决策 D18，详见 `docs/03` §7）；
+- 懂球帝接口无文档，可能变更：端点与字段路径都在 `jc/datasource/specs/dongqiudi_xg.json`，变更改 spec 不改代码；
+- 备源 Fotmob 与懂球帝 xG 数值同源但 ID 体系完全不同，切换需重做映射与回填，不是改一个 spec 就能切。
 
 ## 数据导出 CSV
 

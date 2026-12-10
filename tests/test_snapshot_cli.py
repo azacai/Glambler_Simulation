@@ -83,6 +83,13 @@ class TestCli(unittest.TestCase):
         self.assertIn("快照不足", out)
         self.assertIn("去水概率", out)
 
+    def test_analyze_appends_xg_model_lines(self):
+        # v0.4：analyze 每场追加 xG 模型行；库内未映射时给出可读原因，既有输出不变
+        out = self._run("analyze", "--date", "all", "--all-status")
+        self.assertIn("xG模型：", out)
+        self.assertIn("未映射懂球帝", out)
+        self.assertIn("去水概率", out)
+
     def test_autopoll_offline(self):
         results = config.TESTS_DIR / "fixtures" / "results_sample.json"
         out = self._run("autopoll", "--fixture", str(FIXTURE),
@@ -105,6 +112,39 @@ class TestCli(unittest.TestCase):
                         str(config.TESTS_DIR / "fixtures" / "dqd_odds_sample.json"))
         self.assertIn("映射成功 2", out)
         self.assertIn("欧赔入库新增 18 行", out)
+
+    def test_xgsync_command(self):
+        # 预置一场窗口内未映射的五大联赛在售场次，离线跑通 映射→赛况→赛程 全链路
+        from datetime import datetime
+
+        from jc.models import Match
+        db = DB(config.DB_PATH)
+        db.upsert_match(Match(match_id="m1", match_num="周六005", league="英超", league_id=25,
+                              home="曼城", away="富勒姆", home_rank=None, away_rank=None,
+                              match_time=datetime(2026, 11, 21, 20, 30), single_sellable=True,
+                              status="Selling"))
+        db.close()
+        f = config.TESTS_DIR / "fixtures"
+        out = self._run("xgsync", "--date", "all",
+                        "--day-fixture", str(f / "dqd_riqi_sample.html"),
+                        "--situation-fixture", str(f / "dqd_situation_played.json"),
+                        "--schedule-fixture", str(f / "dqd_schedule_sample.json"))
+        self.assertIn("新映射 1", out)
+        self.assertIn("新增 1", out)
+        db = DB(config.DB_PATH)
+        try:
+            self.assertEqual(db.ref_odds_count(), 0)          # xgsync 不动欧赔表
+            x = db.get_xg_match("54483581")
+            self.assertIsNotNone(x)
+            self.assertEqual((x.home_xg, x.away_xg), (1.87, 0.74))
+            self.assertEqual(self._count_rows(db, "ref_matches"), 1)
+            self.assertEqual(self._count_rows(db, "xg_matches"), 1)
+        finally:
+            db.close()
+
+    @staticmethod
+    def _count_rows(db, table) -> int:
+        return int(db.conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"])
 
     def test_selftest_only_targets_subset(self):
         # 分级测试：--only 只跑匹配文件，全量不在每次改动时执行（用户 2026-11-11 指定）

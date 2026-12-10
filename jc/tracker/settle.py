@@ -20,7 +20,7 @@ FINISHED = "Finished"
 
 
 def _apply_results(db, results, big_five: tuple[str, ...]) -> dict:
-    settled = already = skipped_unknown = big5_cnt = status_fixed = 0
+    settled = already = skipped_unknown = big5_cnt = status_fixed = derived_cnt = 0
     wdl = {"W": 0, "D": 0, "L": 0}
     for r in results:
         m: Match | None = db.get_match(r.match_id)
@@ -36,11 +36,13 @@ def _apply_results(db, results, big_five: tuple[str, ...]) -> dict:
             wdl[r.outcome] = wdl.get(r.outcome, 0) + 1
             if m.league in big_five:
                 big5_cnt += 1
+            if r.derived:
+                derived_cnt += 1
         if m.status != FINISHED and db.set_match_status(r.match_id, FINISHED):
             status_fixed += 1
     return {"settled": settled, "already": already,
             "skipped_unknown": skipped_unknown, "big5_settled": big5_cnt,
-            "status_fixed": status_fixed, "wdl": wdl}
+            "status_fixed": status_fixed, "wdl": wdl, "derived": derived_cnt}
 
 
 def settle_range(db, client: SportteryClient, date_from: str, date_to: str) -> dict:
@@ -75,6 +77,8 @@ def format_report(r: dict) -> str:
         f" / 客胜 {wdl['L']}；五大联赛 {r.get('big5_settled', 0)} 场）")
     if r.get("already"):
         lines.append(f"已有记录刷新 {r['already']} 条")
+    if r.get("derived"):
+        lines.append(f"其中 {r['derived']} 场由比分推导（体彩未开售，官方无胜平负标志）")
     if r.get("skipped_unknown"):
         lines.append(f"跳过未采集场次 {r['skipped_unknown']} 条")
     if r.get("status_fixed"):

@@ -52,3 +52,23 @@ HTTP_TIMEOUT_SEC = 15
 # 密钥不写在任何代码文件中：仅从 data/llm_secret.json 读取
 # （该目录不进 git、不进交接包）。文件缺失/无 api_key → 自愈整体关闭。
 # 模型锁定 deepseek-flash（healer.py 常量，配置文件不可覆盖）。
+
+# ---- xG 数据线（v0.4，D15~D17）----
+JC_DAY_BOUNDARY_HOURS = 12             # 竞彩"一日"= 当天 12:00 ~ 次日 12:00（北京时间；实测 328/328）
+XG_SYNC_MIN_INTERVAL_H = 6.0           # autopoll 内自动 xG 同步的最短间隔
+XG_SYNC_MAX_REQUESTS = 80              # 自动同步单次请求上限（保护体彩采集主线）
+XG_SYNC_TIME_BUDGET_SEC = 150          # 自动同步单次时间预算
+XG_SYNC_BACK_HOURS = 12.0              # 自动同步窗口：开赛后 12h 内的场次仍要取终值
+XG_SYNC_AHEAD_DAYS = 4                 # 自动同步窗口：未来 4 天内的在售场次
+XG_MAX_CONSECUTIVE_FAILURES = 5        # 连续失败达到该数即中止本轮（对方接口异常时不再空打）
+
+# ---- xG 回归模型（D11/D18，v0.4.1）----
+XG_HALF_LIFE_DAYS = 400.0         # 历史场次时间衰减半衰期（天）；实测 150~600 不敏感
+XG_RIDGE = 1.0                    # 球队参数向联赛均值收缩的岭项；实测 0.2~1.0 不敏感
+XG_GOAL_BLEND = 0.0               # 训练目标 = (1-b)·xG + b·进球；纯 xG 优于纯进球，取 0
+XG_SHARPEN = 1.4                  # 预测时队参数差的放大系数；原始输出偏钝，1.3~1.5 为最优平台
+XG_TRAIN_WINDOW_DAYS = 730        # 训练窗口（天）
+XG_MIN_GAP_HOURS = 3.0            # 只用开赛早于 as_of − 3h 的场次（防泄漏）
+XG_MAX_GOALS = 15                 # 比分矩阵单队截断进球数；λ≤4 时截断误差 <1e-5（截 10 球会丢 0.1%~0.4%）
+XG_MIN_TEAM_MATCHES = 5          # 球队窗口内场次不足则不出模型概率
+XG_FUSE_WEIGHT = 0.20             # 与市场融合时 xG 模型权重（对数线性融合）；取小值，见 docs/03 §7

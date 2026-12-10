@@ -101,11 +101,13 @@ def cmd_analyze(args) -> int:
         if not matches:
             print("（无待分析场次，先运行 snapshot）")
             return 0
+        modelset = _load_xg_models(db)
         for m in matches:
             odds = db.latest_odds(m.match_id)
             hist = db.get_odds_history(m.match_id)
             print(f"\n■ {m.match_num} {m.league} {m.home} vs {m.away}"
                   f"（{m.match_time.strftime('%m-%d %H:%M')} 开赛，快照 {len(hist)} 条）")
+            print("\n".join(_xg_lines(db, modelset, m)))
             if odds is None:
                 print("  无胜平负赔率")
                 continue
@@ -284,6 +286,44 @@ def cmd_refsync(args) -> int:
     return 0 if not r["failed"] else 1
 
 
+def cmd_xgsync(args) -> int:
+    """xG 数据同步：场次映射 + 赛况 xG + 球队赛程；--backfill N 追加历史回填。幂等，随时重跑续上。"""
+    from .datasource.dongqiudi_xg import DongqiudiXgClient
+    from .datasource.xgsync import xgsync_once
+
+    client = DongqiudiXgClient(day_fixture=args.day_fixture,
+                               situation_fixture=args.situation_fixture,
+                               schedule_fixture=args.schedule_fixture)
+    db = DB(config.DB_PATH)
+    try:
+        dates = [] if (args.backfill or args.date == "all") else _parse_dates(args.date)
+        matches = db.get_matches(dates=dates or None, leagues=list(config.BIG_FIVE))
+        r = xgsync_once(db, client, matches=matches, backfill=args.backfill,
+                        max_requests=args.max_requests)
+        total, with_xg = db.xg_count(), db.xg_count(with_xg=True)
+    finally:
+        db.close()
+    m, s = r["map"], r["situation"]
+    print(f"xG 同步 @ {r['ran_at']}")
+    print(f"  映射：待映射 {m['candidates']} 场，新映射 {m['mapped']}"
+          + (f"，该日无页面 {len(m['no_page_days'])} 天" if m["no_page_days"] else "")
+          + (f"，页上未找到 {len(m['not_found'])} 场" if m["not_found"] else ""))
+    print(f"  赛况：请求 {s['requested']}，新增 {s['inserted']}，刷新 {s['updated']}")
+    print(f"  赛程：窗口场次涉及球队 {r['schedule_teams']} 支")
+    if r["backfill"]:
+        print(f"  回填：本赛季及此前 {r['backfill']} 个赛季，遍历 {r['backfill_teams']} 支球队")
+    print(f"  库内 xG 场次 {with_xg}/{total}；合计请求 {r['requests']} 次，耗时 {r['elapsed_sec']} 秒")
+    if r["kickoff_mismatch"]:
+        print(f"  ⚠ 开赛时间与懂球帝不一致：{'、'.join(r['kickoff_mismatch'])}（页面串行或比赛改期，请核对）")
+    if r["budget_exhausted"]:
+        print("  请求预算用尽，本轮到此为止；重跑即可续上")
+    if r["aborted"]:
+        print(f"  已中止：{r['aborted']}")
+    for f in r["failed"]:
+        print(f"  失败：{f}")
+    return 0 if not (r["failed"] or r["budget_exhausted"] or r["aborted"]) else 1
+
+
 def cmd_heal(args) -> int:
     """LLM spec 自愈：状态 / 自检实跑 / 人工应用候选。"""
     import json
@@ -331,6 +371,72 @@ def cmd_heal(args) -> int:
         return 0
     print("管线失败，详见 data/healer.log")
     return 1
+
+
+def cmd_xgeval(args) -> int:
+    """xG 模型与市场基线对比（退出标准取证 + 常设监控）。"""
+    from .tracker.xg_eval import evaluate, format_report
+
+    db = DB(config.DB_PATH)
+    try:
+        r = evaluate(db, date_from=args.frm, date_to=args.to)
+    finally:
+        db.close()
+    print(format_report(r))
+    return 0
+
+
+def cmd_xgratings(args) -> int:
+    """五大联赛球队的攻防参数（xG 泊松回归的原值，未锐化），按"进攻 − 防守"排序。"""
+    import math
+
+    from .analysis.xg_predict import XgModelSet
+
+    db = DB(config.DB_PATH)
+    try:
+        ms = XgModelSet.load(db)
+        names = db.xg_team_names()
+    finally:
+        db.close()
+    if not ms.models:
+        print("（尚无足够的历史 xG 数据，先运行 jc xgsync）")
+        return 0
+    print(f"as-of {ms.as_of:%Y-%m-%d %H:%M}；半衰期 {config.XG_HALF_LIFE_DAYS:.0f} 天 / 岭 {config.XG_RIDGE}")
+    for model in sorted(ms.models.values(), key=lambda m: -len(m.ratings)):
+        print(f"\n■ {model.league}（{len(model.ratings)} 队；场均 xG {2 * math.exp(model.base):.2f}；"
+              f"主场优势 ×{math.exp(model.home_adv):.2f}）")
+        print(f"  {'球队':<14}{'场次':>4}{'进攻':>8}{'防守':>8}{'攻−防':>8}")
+        for t in sorted(model.ratings.values(), key=lambda r: -(r.attack - r.defense)):
+            print(f"  {names.get(t.team_id, str(t.team_id)):<14}{t.n_matches:>4}"
+                  f"{t.attack:>+8.2f}{t.defense:>+8.2f}{t.attack - t.defense:>+8.2f}")
+    return 0
+
+
+def _load_xg_models(db):
+    """拟合一次、全部场次共用；失败不影响 analyze 的既有输出。"""
+    try:
+        from .analysis.xg_predict import XgModelSet
+        return XgModelSet.load(db)
+    except Exception:              # noqa: BLE001
+        return None
+
+
+def _xg_lines(db, modelset, m) -> list[str]:
+    """v0.4：xG 模型行（analyze 只追加，不改既有输出）。"""
+    if modelset is None:
+        return ["  xG模型：历史 xG 数据不足（先运行 jc xgsync）"]
+    from .analysis.xg_predict import predict_match
+    pred, text = predict_match(db, modelset, m)
+    if pred is None:
+        return [f"  xG模型：{text}"]
+    p = pred.model_prob
+    line = (f"  xG模型 λ 主{pred.lambda_home:.2f}/客{pred.lambda_away:.2f} → "
+            f"主胜 {p.win:.1%} | 平 {p.draw:.1%} | 客胜 {p.lose:.1%}")
+    if pred.fused_prob is not None:
+        f = pred.fused_prob
+        line += (f"（融合 主胜 {f.win:.1%} | 平 {f.draw:.1%} | 客胜 {f.lose:.1%}；"
+                 f"与市场最大差 {pred.max_delta:.0%}）")
+    return [line] + ([f"  ⚠ {text}"] if text else "")
 
 
 def cmd_not_implemented(version: str):
@@ -394,8 +500,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", default=None, help="备份文件路径（缺省 data/backups/jingcai_时间戳.db）")
     sp.set_defaults(func=cmd_backup)
 
-    sub.add_parser("recommend", help="生成投注策略日报（v0.4）") \
-        .set_defaults(func=cmd_not_implemented("v0.4"))
+    sub.add_parser("recommend", help="生成投注策略日报（v0.5）") \
+        .set_defaults(func=cmd_not_implemented("v0.5"))
     sp = sub.add_parser("settle", help="赛果结算（默认自动回补全部到期未结算）")
     sp.add_argument("--date", default=None, help="只结算某天 YYYY-MM-DD")
     sp.add_argument("--from", dest="frm", default=None, help="区间起点 YYYY-MM-DD")
@@ -417,8 +523,32 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--spec", default="sporttery_on_sale", help="目标 spec 名")
     sp.add_argument("--apply", default=None, help="应用候选 spec 文件（人工确认后）")
     sp.set_defaults(func=cmd_heal)
-    sub.add_parser("stats", help="命中率/ROI 统计（v0.5）") \
-        .set_defaults(func=cmd_not_implemented("v0.5"))
+
+    sp = sub.add_parser("xgsync", help="xG 数据同步（映射+赛况 xG+球队赛程；幂等可重跑）")
+    sp.add_argument("--date", default="yesterday,today,+1,+2",
+                    help="同步窗口 today,+1,+2 / YYYY-MM-DD / all")
+    sp.add_argument("--backfill", type=int, default=0, metavar="N",
+                    help="回填：遍历全部已知球队的本赛季及此前 N 个赛季（当前只有 N=1 有意义）")
+    sp.add_argument("--max-requests", dest="max_requests", type=int, default=5000,
+                    help="本轮请求上限")
+    sp.add_argument("--day-fixture", dest="day_fixture", default=None,
+                    help="离线：竞彩日期页 HTML（测试用）")
+    sp.add_argument("--situation-fixture", dest="situation_fixture", default=None,
+                    help="离线：赛况报文 JSON（测试用）")
+    sp.add_argument("--schedule-fixture", dest="schedule_fixture", default=None,
+                    help="离线：球队赛程报文 JSON（测试用）")
+    sp.set_defaults(func=cmd_xgsync)
+
+    sp = sub.add_parser("xgratings", help="五大联赛球队攻防参数（xG 泊松回归）")
+    sp.set_defaults(func=cmd_xgratings)
+
+    sp = sub.add_parser("xgeval", help="xG 模型 vs 市场基线（log-loss/Brier/RPS + 配对显著性）")
+    sp.add_argument("--from", dest="frm", default=None, help="开赛日期起 YYYY-MM-DD")
+    sp.add_argument("--to", default=None, help="开赛日期止 YYYY-MM-DD")
+    sp.set_defaults(func=cmd_xgeval)
+
+    sub.add_parser("stats", help="命中率/ROI 统计（v0.6）") \
+        .set_defaults(func=cmd_not_implemented("v0.6"))
     return p
 
 

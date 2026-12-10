@@ -31,6 +31,17 @@ class FetchResult:
 
 WIN_FLAG_TO_OUTCOME = {"H": "W", "D": "D", "A": "L"}
 
+_SCORE_RE = re.compile(r"\s*(\d+)\s*:\s*(\d+)")
+
+
+def _outcome_from_score(score) -> str | None:
+    """全场比分 "6:1" → 胜平负（主队视角）；比分不可用返回 None。"""
+    m = _SCORE_RE.match(str(score or ""))
+    if not m:
+        return None
+    home, away = int(m.group(1)), int(m.group(2))
+    return "W" if home > away else "D" if home == away else "L"
+
 
 def _norm_rank(raw) -> int | None:
     """'[英超2]' -> 2；空/无数字 -> None。"""
@@ -204,6 +215,12 @@ class SportteryClient:
                 if any(vals.get(k) in (None, "") for k in spec["required_fields"]):
                     continue
                 outcome = WIN_FLAG_TO_OUTCOME.get(str(vals["win_flag"]))
+                derived = False
+                if outcome is None:
+                    # 未开售场次（winFlag、poolStatus 为空）：体彩未销售该场，官方不给胜平负标志，
+                    # 但比分有效 → 由比分推导，使场次状态能收敛、不再反复触发结算
+                    outcome = _outcome_from_score(vals["score"])
+                    derived = outcome is not None
                 if outcome is None:
                     continue
                 out.append(MatchResult(
@@ -216,6 +233,7 @@ class SportteryClient:
                     closing_win=_to_float(vals.get("closing_win")),
                     closing_draw=_to_float(vals.get("closing_draw")),
                     closing_lose=_to_float(vals.get("closing_lose")),
+                    derived=derived,
                 ))
             page += 1
         return out

@@ -1,0 +1,66 @@
+{
+  "spec_version": 1,
+  "name": "dongqiudi_xg",
+  "description": "懂球帝 预期进球数据：单场赛况统计（xG）+ 球队整季赛程（仅作分析用，不构成投注标的）",
+  "verified_at": "2026-11-24",
+  "league_ids": {"英超": 4, "西甲": 3, "德甲": 5, "意甲": 9, "法甲": 12},
+  "endpoints": {
+    "situation": {
+      "request": {
+        "url": "https://api.dongqiudi.com/mobile/match/situation/{dqd_match_id}",
+        "method": "GET",
+        "params": {"app": "dqd", "lang": "zh-cn", "cmp_type": "soccer", "platform": "android"},
+        "headers": {"Referer": "https://m.dongdianqiu.com/"}
+      },
+      "success_checks": [
+        {"path": "match.id", "exists": true}
+      ],
+      "field_map": {
+        "dqd_match_id": "match.id",
+        "status": "match.status",
+        "kickoff_utc": "match.start_play",
+        "competition_id": "match.competition.id",
+        "competition_name": "match.competition.short_name",
+        "season": "match.season.name",
+        "gameweek": "match.round.gameweek",
+        "home_team_id": "match.team_A.id",
+        "home_name": "match.team_A.name",
+        "home_goals": "match.team_A.fs",
+        "away_team_id": "match.team_B.id",
+        "away_name": "match.team_B.name",
+        "away_goals": "match.team_B.fs"
+      },
+      "required_fields": ["dqd_match_id", "status", "kickoff_utc", "competition_id", "home_team_id", "away_team_id", "home_name", "away_name"],
+      "stats_path": "info.statistics.list.*",
+      "xg_stat_type": "预期进球(xG)",
+      "xg_home_path": "team_A.value",
+      "xg_away_path": "team_B.value"
+    },
+    "team_schedule": {
+      "request": {
+        "url": "https://sport-data.dongqiudi.com/soccer/biz/dqd/team/schedule/{team_long_id}",
+        "method": "GET",
+        "params": {"app": "dqd", "version": "0", "lang": "zh-cn", "season": "{season}"},
+        "headers": {"Referer": "https://m.dongdianqiu.com/"}
+      },
+      "success_checks": [
+        {"path": "data", "not_empty": true}
+      ],
+      "matches_path": "data.*",
+      "field_map": {
+        "dqd_match_id": "match_id",
+        "competition_id": "competition_id",
+        "gameweek": "gameweek",
+        "home_team_id": "team_A_id",
+        "home_name": "team_A_name",
+        "home_goals": "fs_A",
+        "away_team_id": "team_B_id",
+        "away_name": "team_B_name",
+        "away_goals": "fs_B",
+        "kickoff_utc": "start_play",
+        "status": "status"
+      },
+      "required_fields": ["dqd_match_id", "competition_id", "home_team_id", "away_team_id", "status"]
+    }
+  }
+}

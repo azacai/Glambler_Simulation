@@ -1,8 +1,8 @@
 {
-  "spec_version": 1,
+  "spec_version": 2,
   "name": "sporttery_results",
-  "description": "竞彩官网 足球赛果（按日期回查；含半/全场比分与收盘赔率）",
-  "verified_at": "2026-11-09",
+  "description": "竞彩官网 足球赛果（按日期回查；含半/全场比分与收盘赔率）。未开售场次 winFlag 为空、比分有效，胜平负由比分推导",
+  "verified_at": "2026-11-24",
   "request": {
     "url": "https://webapi.sporttery.cn/gateway/uniform/football/getUniformMatchResultV1.qry",
     "method": "GET",
@@ -41,5 +41,5 @@
     "closing_draw": "d",
     "closing_lose": "a"
   },
-  "required_fields": ["match_id", "match_date", "score", "win_flag"]
+  "required_fields": ["match_id", "match_date", "score"]
 }

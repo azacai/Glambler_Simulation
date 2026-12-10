@@ -47,6 +47,7 @@ class MatchResult:
     closing_win: float | None = None      # 收盘赔率（赛果接口附带）
     closing_draw: float | None = None
     closing_lose: float | None = None
+    derived: bool = False                 # 胜平负由比分推导（体彩未开售，官方无 winFlag）；不落库
 
 
 @dataclass
@@ -109,3 +110,50 @@ class Portfolio:
     max_payout: float             # 全中奖金（元）
     ruin_prob: float              # 全损概率
     rationale: str
+
+
+@dataclass
+class XgMatch:
+    """懂球帝侧的一场比赛：身份 + 逐场 xG（v0.4）。"""
+
+    dqd_match_id: str
+    league: str
+    competition_id: int
+    season: str
+    gameweek: int | None
+    kickoff: datetime
+    home_team_id: int
+    away_team_id: int
+    home_name: str
+    away_name: str
+    status: str
+    home_goals: int | None = None
+    away_goals: int | None = None
+    home_xg: float | None = None      # NULL = 尚无 xG（未完赛或未覆盖），不是 0
+    away_xg: float | None = None
+
+    @property
+    def played(self) -> bool:
+        return self.status == "Played"
+
+    @property
+    def has_xg(self) -> bool:
+        return self.home_xg is not None and self.away_xg is not None
+
+
+# ---- 懂球帝 ID 归一化（纯函数；数据源层与分析层共用，故放在模型层）----
+
+def long_id(value) -> str:
+    """短 ID → 长 ID（接口路径与存储键用）：529 → "50000529"，4483581 → "54483581"；已是长 ID 原样返回。"""
+    s = str(value or "").strip()
+    if not s.isdigit():
+        return s
+    return s if len(s) == 8 and s.startswith("5") else "5" + str(int(s)).zfill(7)
+
+
+def short_id(value) -> int | None:
+    """长 ID → 短 ID（球队/比赛的业务键）："50000529" → 529；非数字返回 None。"""
+    s = str(value or "").strip()
+    if not s.isdigit():
+        return None
+    return int(s[1:]) if len(s) == 8 and s.startswith("5") else int(s)

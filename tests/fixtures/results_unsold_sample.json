@@ -1,0 +1,49 @@
+{
+  "errorCode": "0",
+  "errorMessage": "处理成功",
+  "success": true,
+  "value": {
+    "resultCount": 1,
+    "total": 1,
+    "pages": 1,
+    "pageNo": 1,
+    "pageSize": 30,
+    "lastUpdateTime": "2026-11-01 10:00:00",
+    "leagueList": [
+      {
+        "leagueId": 62,
+        "leagueName": "西班牙甲级联赛",
+        "leagueNameAbbr": "西甲"
+      }
+    ],
+    "matchResult": [
+      {
+        "a": "",
+        "allAwayTeam": "阿拉维斯",
+        "allHomeTeam": "巴塞罗那",
+        "awayTeam": "阿拉维斯",
+        "awayTeamId": 171,
+        "bettingSingle": 0,
+        "d": "",
+        "goalLine": "-3",
+        "h": "",
+        "homeTeam": "巴萨",
+        "homeTeamId": 401,
+        "leagueBackColor": "006633",
+        "leagueId": 62,
+        "leagueName": "西班牙甲级联赛",
+        "leagueNameAbbr": "西甲",
+        "matchDate": "2026-11-01",
+        "matchId": 2042411,
+        "matchNum": "6027",
+        "matchNumStr": "周六027",
+        "matchResultStatus": "2",
+        "poolStatus": "",
+        "resultStatus": "",
+        "sectionsNo1": "4:0",
+        "sectionsNo999": "6:1",
+        "winFlag": ""
+      }
+    ]
+  }
+}
